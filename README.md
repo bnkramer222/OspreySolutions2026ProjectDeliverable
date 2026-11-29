@@ -75,3 +75,4 @@ university, seminar, community group or workplace. The site type is taken
 from the upload form, a "Site type" column, or guessed from the name
 ("Money Moves Seminar" → Seminar / workshop). Different institutions are
 never merged ("Peachtree State University" ≠ "Peachtree State College").
+
