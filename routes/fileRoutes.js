@@ -34,14 +34,15 @@ const upload = multer({
       path.extname(file.originalname).toLowerCase(),
     );
 
-    // STORY #41: Program and School/site are required; Year and Site type must be one of the choices
-    const { program, school, year, site_type: siteType } = req.body;
+    // STORY #41: Program is required. School/site is only required when
+    // "everyone is from one place"; otherwise each row's school is read from the file.
+    const { program, school, year, site_type: siteType, where } = req.body;
     let problem = null;
     if (!okType) problem = "Unknown section.";
     else if (!fileModel.PROGRAMS.includes(program))
       problem = "Please choose a program.";
-    else if (!school || !school.trim())
-      problem = "Please enter the school or site name.";
+    else if (where === "one" && (!school || !school.trim()))
+      problem = "Please choose the school or site, or pick \"Read each student's school from the file\".";
     else if (siteType && !fileModel.SITE_TYPES.includes(siteType))
       problem = "Please choose a valid site type.";
     else if (year && !fileModel.YEARS.includes(year))

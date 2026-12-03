@@ -53,6 +53,7 @@ app.use("/account", require("./routes/accountRoutes"));
 app.use("/files", requireAuth, require("./routes/fileRoutes"));
 app.use("/dashboard", requireAuth, require("./routes/dashboardRoutes"));
 app.use("/reports", requireAuth, require("./routes/reportRoutes"));
+app.use("/schools", requireAuth, require("./routes/schoolRoutes"));
 
 app.get("/", (req, res) => res.redirect("/dashboard"));
 
