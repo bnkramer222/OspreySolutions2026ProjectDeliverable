@@ -71,6 +71,72 @@
     </div>
   </section>
 
+  <%# ---- Schools in this file: every spelling matched to one real school ---- %>
+  <% if (schools.length) {
+       const named = schools.filter((x) => x.value), blank = schools.find((x) => !x.value);
+       const needCheck = schools.filter((x) => x.value && !x.match.sure).length; %>
+    <section class="card card-flush" id="schools">
+      <div class="card-head">
+        <div>
+          <h2>Schools in this file</h2>
+          <p>Each way a school is written is matched to one of your <a href="/schools">schools</a>, so reports count it in the right place. Site type and region come from the school.</p>
+        </div>
+        <div class="row" style="gap:6px">
+          <span class="badge badge-ok"><%= named.length %> <%= named.length === 1 ? 'spelling' : 'spellings' %></span>
+          <% if (needCheck) { %><span class="badge badge-review"><%= needCheck %> to check</span><% } %>
+          <% if (blank) { %><span class="badge badge-warn"><%= blank.count %> with no school</span><% } %>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table school-match">
+          <thead><tr><th>Written in file</th><th class="num">Students</th><th>Counts as</th><th>How</th><th>Site type</th><th>Region</th></tr></thead>
+          <tbody>
+            <% schools.forEach((item, i) => { const m = item.match; const c = item.choice; %>
+              <tr>
+                <td>
+                  <input type="hidden" name="schoolval_<%= i %>" value="<%= item.value %>">
+                  <% if (item.value) { %><code><%= item.value %></code><% } else { %><em class="muted">No school written</em><% } %>
+                </td>
+                <td class="num"><%= item.count %></td>
+                <td>
+                  <label class="sr-only" for="school-<%= i %>">Counts as</label>
+                  <select id="school-<%= i %>" name="school_<%= i %>" data-school-choice="<%= i %>">
+                    <% if (item.value) { %>
+                      <option value="new" <%= c.choice === 'new' ? 'selected' : '' %>>➕ Add as a new school</option>
+                    <% } else { %>
+                      <option value="" <%= c.choice === '' ? 'selected' : '' %>>Leave blank</option>
+                    <% } %>
+                    <% allSchools.forEach((sc) => { %><option value="id:<%= sc.id %>" data-type="<%= sc.site_type || '' %>" data-region="<%= sc.region || '' %>" <%= c.choice === 'id:' + sc.id ? 'selected' : '' %>><%= sc.name %></option><% }) %>
+                  </select>
+                </td>
+                <td class="small">
+                  <% if (!item.value) { %><span class="muted">—</span>
+                  <% } else if (m.school && m.sure) { %><span class="badge badge-ok"><%= m.how %></span>
+                  <% } else if (m.school) { %><span class="badge badge-review"><%= m.how %>: check</span>
+                  <% } else { %><span class="badge badge-ai">New place</span><% } %>
+                </td>
+                <td>
+                  <span data-type-of="<%= i %>" class="small"></span>
+                  <select name="newtype_<%= i %>" data-new-of="<%= i %>" aria-label="Site type for the new school" hidden>
+                    <option value="">Work it out from the name</option>
+                    <% siteTypes.forEach((t) => { %><option <%= c.newType === t ? 'selected' : '' %>><%= t %></option><% }) %>
+                  </select>
+                </td>
+                <td>
+                  <span data-region-of="<%= i %>" class="small"></span>
+                  <input name="newregion_<%= i %>" value="<%= c.newRegion || '' %>" data-new-of="<%= i %>" aria-label="Region for the new school" maxlength="80" placeholder="Region" hidden class="inline-input">
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <label class="check small" style="padding:12px 20px">
+        <input type="checkbox" name="rememberSchools" value="1" checked>
+        <span>Remember these spellings, so they match automatically next time</span>
+      </label>
+    </section>
+  <% } %>
   <%# ---- Duplicate check: responses already saved from another file ---- %>
   <% if (duplicates.overlap) { %>
     <section class="card dup-card">
@@ -233,5 +299,21 @@
       </div>
     </section>
   </form>
+  <script>
+    (function () {
+      document.querySelectorAll('[data-school-choice]').forEach(function (sel) {
+        var i = sel.dataset.schoolChoice;
+        var update = function () {
+          var opt = sel.options[sel.selectedIndex];
+          var isNew = sel.value === 'new';
+          document.querySelectorAll('[data-new-of="' + i + '"]').forEach(function (el) { el.hidden = !isNew; });
+          document.querySelector('[data-type-of="' + i + '"]').textContent = isNew || !sel.value ? '' : (opt.dataset.type || '—');
+          document.querySelector('[data-region-of="' + i + '"]').textContent = isNew || !sel.value ? '' : (opt.dataset.region || '—');
+        };
+        sel.addEventListener('change', update);
+        update();
+      });
+    })();
+  </script>
 </div>
 <%- include('../partials/footer') %>

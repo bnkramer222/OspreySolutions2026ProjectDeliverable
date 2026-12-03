@@ -47,9 +47,6 @@
             <% programs.forEach((p) => { %><option><%= p %></option><% }) %>
           </select>
         </label>
-        <label class="field">School / site *
-          <input type="text" name="school" maxlength="120" placeholder="e.g. Lincoln High School" required>
-        </label>
         <label class="field">Cohort
           <input type="text" name="cohort" maxlength="60" placeholder="e.g. Fall 2026">
         </label>
@@ -59,15 +56,21 @@
             <% years.forEach((y) => { %><option><%= y %></option><% }) %>
           </select>
         </label>
-        <details class="span-all upload-more">
-          <summary>More details (optional)</summary>
-          <label class="field" style="max-width:320px;margin-top:10px">Site type
-            <select name="site_type">
-              <option value="">Work it out from the name</option>
-              <% siteTypes.forEach((t) => { %><option><%= t %></option><% }) %>
-            </select>
+        <fieldset class="span-all where-choice">
+          <legend>Where are these students from?</legend>
+          <label class="where-option">
+            <input type="radio" name="where" value="file" checked data-where>
+            <span><strong>Read each student's school from the file</strong> <span class="muted small">(recommended)</span><br>
+              <span class="small muted">Works for one school or many. You'll see every school found on the review page and can fix or fill in any that are missing.</span></span>
           </label>
-        </details>
+          <label class="where-option">
+            <input type="radio" name="where" value="one" data-where>
+            <span><strong>Everyone in this file is from one place</strong><br>
+              <input type="text" name="school" list="school-list" maxlength="120" placeholder="Start typing a school… e.g. Lincoln" class="where-school" data-where-school disabled>
+              <span class="small muted" style="display:block;margin-top:4px">Site type and region come from the school's entry on the <a href="/schools">Schools</a> page.</span></span>
+          </label>
+          <datalist id="school-list"><% schoolNames.forEach((n) => { %><option value="<%= n %>"><% }) %></datalist>
+        </fieldset>
         <label class="field span-all">Survey files (CSV or Excel .xlsx) *
           <input type="file" name="surveyFile" accept=".csv,.xlsx" multiple required>
           <span class="hint">Choose one or several (up to 20, 4 MB in total). They share the details above, and you review each one.</span>
@@ -202,6 +205,17 @@
 
 <script>
   (function () {
+    // "Everyone from one place" turns the school box on
+    var whereRadios = document.querySelectorAll('[data-where]');
+    var whereSchool = document.querySelector('[data-where-school]');
+    whereRadios.forEach(function (r) {
+      r.addEventListener('change', function () {
+        var one = document.querySelector('[data-where]:checked').value === 'one';
+        whereSchool.disabled = !one;
+        whereSchool.required = one;
+        if (one) whereSchool.focus();
+      });
+    });
     // Filters and type labels save as soon as they change
     document.querySelectorAll('[data-auto], [data-type-select]').forEach(function (el) {
       el.addEventListener('change', function () { el.form.submit(); });

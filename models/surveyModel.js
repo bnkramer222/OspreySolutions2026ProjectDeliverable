@@ -121,19 +121,28 @@ async function approve(fileId, userId, options = {}) {
     const existing = await alreadyImported(fileId, result.rows);
     sourceRows = result.rows.filter((r) => !existing.has(matchKey(r)));
   }
-  const rows = sourceRows.map((r) => ({
+  // options.schoolMap: { "spelling in file": { name, site_type, region } } from the
+  // review page. Each row gets the real school's name, site type and region.
+  const schoolMap = options.schoolMap || {};
+  const rows = sourceRows.map((r) => {
+    const s = schoolMap[r.school || ""];
+    return {
     survey_type: r.survey_type,
     participant_id: r.participant_id || null,
     program: r.program || null,
-    school: r.school || null,
-    site_type: r.site_type || null,
-    location: r.location || null,
+    school: (s ? s.name : r.school) || null,
+    site_type: (s && s.site_type) || r.site_type || null,
+    location: (s && s.region) || r.location || null,
     grade_level: r.grade_level || null,
     cohort: r.cohort || null,
     year: r.year || null,
     survey_date: r.survey_date || null,
     answers: r.answers,
-  }));
+    };
+  });
+  // The file's "School / site" label: the one school, or "3 schools"
+  const schoolNames = [...new Set(rows.map((r) => r.school).filter(Boolean))];
+  const fileSchool = schoolNames.length === 1 ? schoolNames[0] : schoolNames.length > 1 ? `${schoolNames.length} schools` : null;
 
   await db.transaction(async (tx) => {
     // Re-upload: the new version replaces the old version's rows
@@ -183,6 +192,8 @@ async function approve(fileId, userId, options = {}) {
        WHERE id = $1`,
       [fileId, rows.length, JSON.stringify(summary), tags && tags.program, tags && tags.school, tags && tags.cohort, tags && tags.year, userId || null, tags && tags.site_type],
     );
+    // Schools read from the file: label the file with what it actually holds
+    if (fileSchool) await tx.query("UPDATE files SET school = $2 WHERE id = $1", [fileId, fileSchool]);
   });
   return rows.length;
 }

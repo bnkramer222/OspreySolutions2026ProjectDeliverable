@@ -1,0 +1,127 @@
+<%#
+  VIEW - Schools & sites
+  One entry per real place. Uploads match their school spellings to these,
+  and site type / region are set here once per school.
+  Data from schoolController: schools, allSchools, total, duplicates, q,
+  siteTypes, regions, success, error
+%>
+<%- include('../partials/header') %>
+<div class="page">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Settings</div>
+      <h1>Schools &amp; sites</h1>
+      <p>One entry per real place. Uploads are matched to these, so "LHS" and "Lincoln High School" count as the same school in reports. Site type and region are set here, once per school.</p>
+    </div>
+  </div>
+
+  <% if (success) { %><div class="alert alert-ok" role="status"><%= success %></div><% } %>
+  <% if (error) { %><div class="alert alert-err" role="alert"><%= error %></div><% } %>
+
+  <% if (duplicates.length) { %>
+    <section class="card dup-card">
+      <h2>Possible duplicates</h2>
+      <p class="small muted" style="margin:4px 0 12px">These look like the same place. Merging moves the responses and nicknames to the school you keep.</p>
+      <div class="stack">
+        <% duplicates.forEach((pair) => { const a = pair[0], b = pair[1]; %>
+          <form method="POST" action="/schools/<%= b.id %>/merge" class="row" style="align-items:center">
+            <input type="hidden" name="into" value="<%= a.id %>">
+            <span>"<strong><%= b.name %></strong>" and "<strong><%= a.name %></strong>"</span>
+            <button class="btn btn-ghost btn-sm" type="submit">Merge into "<%= a.name %>"</button>
+          </form>
+        <% }) %>
+      </div>
+    </section>
+  <% } %>
+
+  <section class="card card-flush">
+    <div class="card-head">
+      <h2>All schools <span class="muted small">· <%= total %></span></h2>
+    </div>
+    <form class="file-filters" method="GET" action="/schools" role="search">
+      <label class="file-search">
+        <span class="sr-only">Search schools</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input type="search" name="q" value="<%= q %>" placeholder="Search schools or nicknames">
+      </label>
+      <% if (q) { %><a class="small" href="/schools">Clear</a><% } %>
+    </form>
+    <% if (!schools.length) { %>
+      <div class="empty"><strong><%= total ? 'No schools match' : 'No schools yet' %></strong><%= total ? '' : 'They are added automatically when you import survey files, or add one below.' %></div>
+    <% } else { %>
+      <div class="table-wrap">
+        <table class="table school-table">
+          <thead><tr><th>School / site</th><th>Site type</th><th>Region</th><th>Also written as</th><th class="num">Students</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            <% schools.forEach((s) => { const formId = 'school-form-' + s.id; %>
+              <tr id="school-<%= s.id %>">
+                <td>
+                  <form method="POST" action="/schools/<%= s.id %>" id="<%= formId %>"></form>
+                  <label class="sr-only" for="name-<%= s.id %>">Name</label>
+                  <input id="name-<%= s.id %>" form="<%= formId %>" name="name" value="<%= s.name %>" maxlength="120" class="inline-input">
+                </td>
+                <td>
+                  <label class="sr-only" for="type-<%= s.id %>">Site type of <%= s.name %></label>
+                  <select id="type-<%= s.id %>" form="<%= formId %>" name="site_type">
+                    <option value="">—</option>
+                    <% siteTypes.forEach((t) => { %><option <%= s.site_type === t ? 'selected' : '' %>><%= t %></option><% }) %>
+                  </select>
+                </td>
+                <td>
+                  <label class="sr-only" for="region-<%= s.id %>">Region of <%= s.name %></label>
+                  <input id="region-<%= s.id %>" form="<%= formId %>" name="region" value="<%= s.region || '' %>" list="region-list" maxlength="80" class="inline-input" placeholder="e.g. North">
+                </td>
+                <td>
+                  <div class="alias-list">
+                    <% s.aliases.forEach((a) => { %>
+                      <form method="POST" action="/schools/<%= s.id %>/alias/delete" class="alias-chip">
+                        <input type="hidden" name="alias" value="<%= a %>">
+                        <span><%= a %></span><button type="submit" class="link-btn" aria-label="Remove nickname <%= a %>">×</button>
+                      </form>
+                    <% }) %>
+                    <form method="POST" action="/schools/<%= s.id %>/alias" class="alias-add">
+                      <label class="sr-only" for="alias-<%= s.id %>">Add a nickname for <%= s.name %></label>
+                      <input id="alias-<%= s.id %>" name="alias" maxlength="120" placeholder="+ nickname" class="inline-input">
+                    </form>
+                  </div>
+                </td>
+                <td class="num"><%= s.students %></td>
+                <td>
+                  <div class="table-actions">
+                    <button class="btn btn-accent btn-sm" type="submit" form="<%= formId %>">Save</button>
+                    <details class="merge-menu">
+                      <summary class="btn btn-ghost btn-sm">Merge…</summary>
+                      <form method="POST" action="/schools/<%= s.id %>/merge" class="merge-pop">
+                        <label class="field">Same place as
+                          <select name="into" required>
+                            <option value="">Choose…</option>
+                            <% allSchools.filter((o) => o.id !== s.id).forEach((o) => { %><option value="<%= o.id %>"><%= o.name %></option><% }) %>
+                          </select>
+                        </label>
+                        <button class="btn btn-sm" type="submit">Merge</button>
+                      </form>
+                    </details>
+                  </div>
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+    <% } %>
+    <datalist id="region-list"><% regions.forEach((r) => { %><option value="<%= r %>"><% }) %></datalist>
+  </section>
+
+  <section class="card">
+    <h2>Add a school or site</h2>
+    <form method="POST" action="/schools" class="row" style="margin-top:12px;align-items:flex-end">
+      <label class="field" style="flex:2 1 260px">Name<input name="name" required maxlength="120" placeholder="e.g. Eastside Community Center"></label>
+      <label class="field" style="flex:1 1 200px">Site type
+        <select name="site_type"><option value="">—</option><% siteTypes.forEach((t) => { %><option><%= t %></option><% }) %></select>
+      </label>
+      <label class="field" style="flex:1 1 160px">Region<input name="region" list="region-list" maxlength="80"></label>
+      <button class="btn" type="submit">Add school</button>
+    </form>
+  </section>
+</div>
+<%- include('../partials/footer') %>

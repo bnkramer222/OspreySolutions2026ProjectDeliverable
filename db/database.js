@@ -26,6 +26,8 @@
 //                        approved (column names and messy values), so the
 //                        same mess is fixed automatically next time
 //   ai_usage          -> how many AI (Groq) requests were made each day
+//   schools           -> one row per real school / site (site type, region)
+//   school_aliases    -> other spellings of a school ("LHS" -> Lincoln High School)
 //
 // VIEWS (read-only "saved queries" used by reports and the dashboard)
 //   pre_responses      -> only pre-survey rows
@@ -121,6 +123,27 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS survey_responses_participant_idx ON survey_responses (participant_id);
   CREATE INDEX IF NOT EXISTS survey_responses_school_idx ON survey_responses (school);
   CREATE INDEX IF NOT EXISTS survey_responses_file_idx ON survey_responses (file_id);
+
+  -- One row per real school / site. Uploads are matched to these, so
+  -- "LHS" and "Lincoln High School" count as the same place in reports.
+  -- Site type and region live here (set once per school), not on uploads.
+  CREATE TABLE IF NOT EXISTS schools (
+    id         SERIAL PRIMARY KEY,
+    name       TEXT NOT NULL UNIQUE,
+    site_type  TEXT,
+    region     TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  -- Other ways a school gets written ("LHS", "lincoln hs"), stored normalized
+  CREATE TABLE IF NOT EXISTS school_aliases (
+    alias     TEXT PRIMARY KEY,
+    school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE
+  );
+  -- First run: every school already in the data becomes a school entry
+  INSERT INTO schools (name, site_type, region)
+    SELECT school, max(site_type), max(location) FROM survey_responses
+    WHERE school IS NOT NULL AND school <> '' GROUP BY school
+    ON CONFLICT (name) DO NOTHING;
 
   CREATE TABLE IF NOT EXISTS survey_questions (
     key        TEXT PRIMARY KEY,              -- e.g. budgeting_confidence

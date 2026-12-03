@@ -12,6 +12,7 @@
 const path = require("path");
 const fileModel = require("../models/fileModel");
 const surveyModel = require("../models/surveyModel");
+const schoolModel = require("../models/schoolModel");
 const F = require("../models/scrubber/fields");
 
 // Heading text for each section. Add a line here to add a new section.
@@ -19,6 +20,7 @@ const LABELS = { pre: "Pre-Survey", post: "Post-Survey", general: "General surve
 
 // Data every version of the files page needs
 const pageData = async (req) => ({
+  schoolNames: (await schoolModel.list()).map((s) => s.name), // suggestions for "one place"
   programs: fileModel.PROGRAMS, // dropdown choices (story #41)
   siteTypes: fileModel.SITE_TYPES,
   years: fileModel.YEARS,
@@ -104,7 +106,9 @@ exports.upload = async (req, res, next) => {
   // Every file gets the same tags. Each one is checked, scrubbed and
   // parked for review; then the admin reviews them one after another.
   const chosen = req.params.type || (fileModel.TYPES.includes(req.body.survey) ? req.body.survey : null);
-  const tags = { program: req.body.program, school: req.body.school.trim(), cohort: (req.body.cohort || "").trim(), year: req.body.year, site_type: req.body.site_type };
+  // School: one place for everyone (where=one), or read from each row (default)
+  const oneSchool = req.body.where === "one" ? String(req.body.school || "").trim() : "";
+  const tags = { program: req.body.program, school: oneSchool, cohort: (req.body.cohort || "").trim(), year: req.body.year, site_type: "" };
   const queue = [];
   const failed = [...skipped];
   for (const f of files) {
@@ -195,7 +199,12 @@ exports.review = async (req, res, next) => {
     const position = queue.indexOf(file.id);
     // Duplicate check 3: students in this file whose response is already saved from another file
     const existing = await surveyModel.alreadyImported(file.id, result.rows);
+    const saved = (req.session.schoolChoices || {})[file.id] || {};
+    const schools = (await schoolSummary(result.rows)).map((item) => ({ ...item, choice: saved[item.value] || { choice: defaultChoice(item), newType: "", newRegion: "" } }));
     res.render("files/review", {
+      schools,
+      allSchools: await schoolModel.list(),
+      siteTypes: fileModel.SITE_TYPES,
       duplicates: { overlap: existing.size, total: result.rows.length },
       batch: position >= 0 && queue.length > 1 ? { index: position + 1, total: queue.length, next: queue[position + 1] || null } : null,
       detection: file.type_detection || { source: "chosen", detail: "" },
@@ -212,6 +221,42 @@ exports.review = async (req, res, next) => {
     next(err);
   }
 };
+
+// ---------- Schools in a file: match each spelling to one real school ----------
+// -> [{ value ("" = blank), count, match: { school, how, sure } }], most students first
+async function schoolSummary(rows) {
+  const counts = new Map();
+  for (const r of rows) counts.set(r.school || "", (counts.get(r.school || "") || 0) + 1);
+  const values = [...counts.keys()].filter(Boolean);
+  const matches = await schoolModel.matchAll(values);
+  return [...counts.entries()]
+    .map(([value, count]) => ({ value, count, match: value ? matches.get(value) : { school: null, how: "—", sure: false } }))
+    .sort((a, b) => (a.value === "") - (b.value === "") || b.count - a.count);
+}
+// What the form sends per spelling: school_<i> = "id:12" | "new" | "" and schoolval_<i> = the spelling
+function readSchoolChoices(body) {
+  const out = {};
+  for (let i = 0; i < 1000 && `schoolval_${i}` in body; i++)
+    out[body[`schoolval_${i}`]] = { choice: body[`school_${i}`] || "", newType: body[`newtype_${i}`] || "", newRegion: body[`newregion_${i}`] || "" };
+  return out;
+}
+const defaultChoice = (item) => (item.match.school ? `id:${item.match.school.id}` : item.value ? "new" : "");
+// Turns the choices into { spelling: { name, site_type, region } } for approve(),
+// adding new schools and (if ticked) remembering spellings as nicknames
+async function buildSchoolMap(rows, choices, remember) {
+  const map = {};
+  for (const item of await schoolSummary(rows)) {
+    const c = choices[item.value] || { choice: defaultChoice(item) };
+    let school = null;
+    if (/^id:\d+$/.test(c.choice)) school = await schoolModel.get(Number(c.choice.slice(3)));
+    else if (c.choice === "new" && item.value)
+      school = await schoolModel.create({ name: item.value, site_type: c.newType || F.inferSiteType(item.value), region: c.newRegion });
+    if (!school) continue;
+    map[item.value] = { name: school.name, site_type: school.site_type, region: school.region };
+    if (remember && item.value && schoolModel.normalize(item.value) !== schoolModel.normalize(school.name)) await schoolModel.addAlias(school.id, item.value);
+  }
+  return map;
+}
 
 // Reads the admin's choices from the review form into "overrides"
 function readOverrides(body, result) {
@@ -245,9 +290,15 @@ exports.saveReview = async (req, res, next) => {
       else await require("../db/database").run("UPDATE files SET type_detection = $2 WHERE id = $1", [id, JSON.stringify(detection)]);
       typeChanged = picked !== file.type;
     }
+    // School choices survive a "Re-check"
+    const schoolChoices = readSchoolChoices(req.body);
+    req.session.schoolChoices = { ...(req.session.schoolChoices || {}), [id]: schoolChoices };
     if (typeChanged || !sameOverrides(overrides, file.staging.overrides)) await surveyModel.prepare(id, { ...overrides, reuseAi: true });
     if (!approving) return sendBack(res, `/files/review/${id}`, "success", "Updated. Check the preview below.");
-    const count = await surveyModel.approve(id, req.session.user.id, { skipExisting: req.body.skipExisting === "1" });
+    const fresh = await surveyModel.getStaged(id);
+    const schoolMap = await buildSchoolMap(fresh.staging.result.rows, schoolChoices, req.body.rememberSchools === "1");
+    const count = await surveyModel.approve(id, req.session.user.id, { skipExisting: req.body.skipExisting === "1", schoolMap });
+    if (req.session.schoolChoices) delete req.session.schoolChoices[id];
     const finalType = picked || file.type;
     const message = `✓ "${file.name}" imported: ${count} ${count === 1 ? "response" : "responses"} added to ${LABELS[finalType]} data.`;
     const next = await nextInQueue(req, id);
