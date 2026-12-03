@@ -26,7 +26,10 @@ function make(id, dim, title, noun) {
         const behavior = avg(yesno.map((q) => compare(sub, q, opts.matchedOnly).change).filter((v) => v !== null));
         return { name, n, pre: students(g.pre), post: students(g.post), matched: g.pairs.length, conf, quizGain, behavior, hidden: n < opts.minGroup };
       });
-      const order = dim === "grade_level" ? (a, b) => (Number(a.name) || 99) - (Number(b.name) || 99) : (a, b) => b.n - a.n;
+      const order =
+        dim === "grade_level" ? (a, b) => (Number(a.name) || 99) - (Number(b.name) || 99)
+        : dim === "year" ? (a, b) => String(a.name).localeCompare(String(b.name)) // oldest first: change over time
+        : (a, b) => b.n - a.n;
       rows.sort(order);
       const shown = rows.filter((r) => !r.hidden);
       return {
@@ -49,4 +52,6 @@ module.exports = [
   make("by_program", "program", "Results by program", "program"),
   make("by_grade", "grade_level", "Results by grade", "grade level"),
   make("by_cohort", "cohort", "Results by cohort", "cohort"),
+  make("by_location", "location", "Results by location / region", "location or region"),
+  make("by_year", "year", "Change over time (by academic year)", "academic year"),
 ];

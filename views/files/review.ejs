@@ -71,6 +71,15 @@
     </div>
   </section>
 
+  <%# ---- Duplicate check: responses already saved from another file ---- %>
+  <% if (duplicates.overlap) { %>
+    <section class="card dup-card">
+      <h2>Some of these responses are already imported</h2>
+      <p class="small" style="margin:6px 0 12px"><strong><%= duplicates.overlap %></strong> of <%= duplicates.total %> students in this file already have a <%= { pre: 'pre-survey', post: 'post-survey', general: 'general survey' }[file.type] %> response saved from another file (same student ID, program and cohort).</p>
+      <label class="check"><input type="checkbox" name="skipExisting" value="1" checked>
+        <span>Only add the new ones <span class="muted small">(recommended, so no student is counted twice)</span></span></label>
+    </section>
+  <% } %>
   <div class="kpis">
     <div class="kpi"><div class="kpi-label">Rows read</div><div class="kpi-value"><%= result.stats.rowsRead %></div><div class="kpi-note">after the header row</div></div>
     <div class="kpi"><div class="kpi-label">Ready to import</div><div class="kpi-value"><%= result.stats.rowsReady %></div><div class="kpi-note"><%= result.stats.withId %> with a student ID</div></div>
@@ -80,8 +89,8 @@
 
     <%# ---- Columns ---- %>
     <section class="card card-flush">
-      <div class="card-head"><div><h2>Columns</h2><p>What each column in the file was read as. Change any that look wrong, then press "Re-check".</p></div></div>
-      <div class="table-wrap">
+      <div class="card-head"><div><h2>Columns <span class="muted small">· <%= result.columns.length %></span></h2><p>What each column in the file was read as. Change any that look wrong, then press "Re-check".</p></div></div>
+      <div class="table-wrap scroll-box">
         <table class="table">
           <thead><tr><th>Column in file</th><th>Sample values</th><th>Read as</th><th>Why</th></tr></thead>
           <tbody>
@@ -113,32 +122,55 @@
       <% if (r.piiColumns.length) { %><p class="note" style="padding:12px 20px">🔒 Removed personal information: <%= r.piiColumns.join(', ') %>. These columns are never saved and were never sent to the AI.</p><% } %>
     </section>
 
-    <%# ---- Value fixes ---- %>
+    <%# ---- Value fixes, grouped by field so a big file stays readable ---- %>
+    <%
+      const fixGroups = [];
+      const byField = {};
+      changes.forEach((c) => {
+        if (!byField[c.field]) { byField[c.field] = { field: c.field, items: [], rows: 0, optional: 0 }; fixGroups.push(byField[c.field]); }
+        const g = byField[c.field];
+        g.items.push(c); g.rows += c.count; if (c.source !== 'rule') g.optional++;
+      });
+      fixGroups.sort((a, b) => b.optional - a.optional || b.rows - a.rows);
+      const manyFixes = result.changes.length > 25;
+    %>
     <section class="card card-flush">
-      <div class="card-head"><div><h2>Fixes</h2><p>Messy values the scrubber standardized. Rule fixes are always applied; AI and saved fixes can be unticked.</p></div></div>
+      <div class="card-head">
+        <div><h2>Fixes <span class="muted small">· <%= result.changes.length %> in <%= fixGroups.length %> <%= fixGroups.length === 1 ? 'group' : 'groups' %></span></h2><p>Messy values the scrubber standardized, grouped by field. Click a group to open it. Rule fixes are always applied; AI and saved fixes can be unticked.</p></div>
+        <% if (result.changes.length) { %><a class="btn btn-ghost btn-sm" href="/files/review/<%= file.id %>/fixes.csv">Export these fixes (CSV)</a><% } %>
+      </div>
+      <% if (manyFixes) { %>
+        <div class="alert alert-info" style="margin:0 20px 12px">This file has a lot of messy values (<%= result.changes.length %> kinds of fixes). They're grouped by field below, and groups with fixes you can untick are listed first.</div>
+      <% } %>
       <% if (!result.changes.length) { %><div class="empty">No values needed fixing.</div><% } else { %>
-        <div class="table-wrap">
-          <table class="table">
-            <thead><tr><th>Field</th><th>Before</th><th></th><th>After</th><th class="num">Rows</th><th>Source</th><th>Keep</th></tr></thead>
-            <tbody>
-              <% changes.forEach((c, i) => { const s = sourceBadge[c.source] || ['rule', c.source]; const isRejected = rejected.has(c.id); %>
-                <tr <%- i >= 25 ? 'class="more-row" hidden' : '' %>>
-                  <td class="small"><%= c.field %></td>
-                  <td><span class="change-from"><%= c.from %></span></td>
-                  <td class="arrow">→</td>
-                  <td><strong><%= isRejected ? c.from : c.to %></strong><% if (isRejected) { %> <span class="tiny muted">(kept as is)</span><% } %></td>
-                  <td class="num"><%= c.count %></td>
-                  <td><span class="badge badge-<%= s[0] %>"><%= s[1] %></span></td>
-                  <td><% if (c.source === 'rule') { %><span class="tiny muted">always</span><% } else { %><input type="checkbox" name="keep_<%= c.id %>" value="1" <%= isRejected ? '' : 'checked' %> aria-label="Keep this fix" style="width:18px;height:18px;accent-color:var(--teal)"><% } %></td>
-                </tr>
-              <% }) %>
-            </tbody>
-          </table>
+        <div class="scroll-box fix-groups">
+          <% fixGroups.forEach((g, gi) => { %>
+            <details class="fix-group" <%= (!manyFixes && fixGroups.length <= 3) || (g.optional && gi < 3) ? 'open' : '' %>>
+              <summary>
+                <strong><%= g.field %></strong>
+                <span class="muted small"><%= g.items.length %> <%= g.items.length === 1 ? 'fix' : 'fixes' %> · <%= g.rows %> <%= g.rows === 1 ? 'row' : 'rows' %></span>
+                <% if (g.optional) { %><span class="badge badge-ai"><%= g.optional %> to check</span><% } %>
+              </summary>
+              <table class="table">
+                <thead><tr><th>Before</th><th></th><th>After</th><th class="num">Rows</th><th>Source</th><th>Keep</th></tr></thead>
+                <tbody>
+                  <% g.items.forEach((c) => { const s = sourceBadge[c.source] || ['rule', c.source]; const isRejected = rejected.has(c.id); %>
+                    <tr>
+                      <td><span class="change-from"><%= c.from %></span></td>
+                      <td class="arrow">→</td>
+                      <td><strong><%= isRejected ? c.from : c.to %></strong><% if (isRejected) { %> <span class="tiny muted">(kept as is)</span><% } %></td>
+                      <td class="num"><%= c.count %></td>
+                      <td><span class="badge badge-<%= s[0] %>"><%= s[1] %></span></td>
+                      <td><% if (c.source === 'rule') { %><span class="tiny muted">always</span><% } else { %><input type="checkbox" name="keep_<%= c.id %>" value="1" <%= isRejected ? '' : 'checked' %> aria-label="Keep this fix" style="width:18px;height:18px;accent-color:var(--teal)"><% } %></td>
+                    </tr>
+                  <% }) %>
+                </tbody>
+              </table>
+            </details>
+          <% }) %>
         </div>
-        <% if (result.changes.length > 25) { %><p style="padding:12px 20px"><button type="button" class="link-btn" onclick="document.querySelectorAll('.more-row').forEach(function(r){r.hidden=false});this.remove()">Show all <%= result.changes.length %> fixes</button></p><% } %>
       <% } %>
     </section>
-
     <%# ---- Problems + removed rows ---- %>
     <div class="grid grid-2">
       <section class="card card-flush">

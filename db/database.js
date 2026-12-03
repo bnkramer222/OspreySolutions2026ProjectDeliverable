@@ -92,6 +92,12 @@ const SCHEMA = `
   ALTER TABLE files ADD COLUMN IF NOT EXISTS scrub_report JSONB;      -- summary kept after import
   ALTER TABLE files ADD COLUMN IF NOT EXISTS imported_at TIMESTAMPTZ;
   ALTER TABLE files ADD COLUMN IF NOT EXISTS uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+  -- Fingerprint of the file's bytes, to spot the exact same file uploaded twice
+  -- (even under a different name). pending_hash = the re-upload waiting for review.
+  ALTER TABLE files ADD COLUMN IF NOT EXISTS content_hash TEXT;
+  ALTER TABLE files ADD COLUMN IF NOT EXISTS pending_hash TEXT;
+  UPDATE files SET content_hash = encode(sha256(content), 'hex') WHERE content_hash IS NULL AND content IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS files_content_hash_idx ON files (content_hash);
 
   CREATE TABLE IF NOT EXISTS survey_responses (
     id             SERIAL PRIMARY KEY,

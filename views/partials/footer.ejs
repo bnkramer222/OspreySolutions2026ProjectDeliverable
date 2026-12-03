@@ -5,5 +5,22 @@
       <span>Impact Platform by Osprey Solutions</span>
     </div>
   </footer>
+  <%# Back-to-top button: appears once the page is scrolled down %>
+  <a href="#top" class="to-top no-print" id="to-top" aria-label="Back to top" hidden>
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+  </a>
+  <script>
+    (function () {
+      var btn = document.getElementById('to-top');
+      if (!btn) return;
+      var update = function () { btn.hidden = window.scrollY < 400; };
+      window.addEventListener('scroll', update, { passive: true });
+      update();
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      });
+    })();
+  </script>
 </body>
 </html>

@@ -11,6 +11,10 @@
 // ============================================================
 
 const db = require("../db/database"); // shared Postgres connection
+const crypto = require("crypto");
+
+// Fingerprint of a file's bytes (same as Postgres: encode(sha256(content), 'hex'))
+const hashOf = (buffer) => crypto.createHash("sha256").update(buffer).digest("hex");
 
 // The survey sections we support.
 const TYPES = ["pre", "post", "general"];
@@ -24,6 +28,9 @@ const SITE_TYPES = require("./scrubber/fields").SITE_TYPES;
 // Turns a database row into the object the view uses
 const toFile = (row) => ({
   id: row.id,
+  type: row.type,
+  // Who decided pre/post/general: "AI", "admin", "file name"... (null = chosen on upload)
+  typeSource: row.type_detection ? row.type_detection.source : null,
   expectsPost: row.expects_post !== false, // false = no post-survey planned
   siteType: row.site_type || null,
   status: row.status,                 // new / stored / imported
@@ -41,7 +48,7 @@ const toFile = (row) => ({
 
 // Every column except "content" (the file itself), so lists stay fast
 const INFO_COLUMNS =
-  "id, type, name, size, program, school, cohort, year, uploaded_at, status, row_count, imported_at, (staging IS NOT NULL) AS waiting, site_type, expects_post";
+  "id, type, name, size, program, school, cohort, year, uploaded_at, status, row_count, imported_at, (staging IS NOT NULL) AS waiting, site_type, expects_post, type_detection";
 
 module.exports = {
   TYPES,
@@ -57,6 +64,52 @@ module.exports = {
       [type],
     );
     return rows.map(toFile);
+  },
+
+  // Every file in every section, newest first, with optional filters:
+  //   { type, q (search name/school/cohort), program, year, status }
+  // status: "review" (waiting), "imported", "not-imported"
+  async list(filters = {}) {
+    const where = [];
+    const params = [];
+    if (TYPES.includes(filters.type)) where.push(`type = $${params.push(filters.type)}`);
+    if (filters.program) where.push(`program = $${params.push(filters.program)}`);
+    if (filters.year) where.push(`year = $${params.push(filters.year)}`);
+    if (filters.status === "review") where.push("staging IS NOT NULL");
+    if (filters.status === "imported") where.push("status = 'imported' AND staging IS NULL");
+    if (filters.status === "not-imported") where.push("status <> 'imported' AND staging IS NULL");
+    if (filters.q) {
+      params.push(`%${filters.q}%`);
+      where.push(`(name ILIKE $${params.length} OR school ILIKE $${params.length} OR cohort ILIKE $${params.length} OR program ILIKE $${params.length})`);
+    }
+    const rows = await db.all(
+      `SELECT ${INFO_COLUMNS} FROM files ${where.length ? "WHERE " + where.join(" AND ") : ""}
+       ORDER BY uploaded_at DESC, id DESC`,
+      params,
+    );
+    return rows.map(toFile);
+  },
+
+  // How many files are in each section (for the filter switch)
+  async counts() {
+    const rows = await db.all("SELECT type, count(*)::int AS n FROM files GROUP BY type");
+    const out = { all: 0, pre: 0, post: 0, general: 0 };
+    rows.forEach((r) => { out[r.type] = r.n; out.all += r.n; });
+    return out;
+  },
+
+  // Duplicate checks before saving an upload:
+  //   exact = a file with exactly the same bytes (any name, any section)
+  //   sameName = a file with the same name in ANY section (the AI may have
+  //              put the new upload in a different section than last time)
+  async findDuplicates(name, content) {
+    const hash = hashOf(content);
+    const exact = await db.get(
+      `SELECT id, type, name, status FROM files WHERE content_hash = $1 OR pending_hash = $1 ORDER BY id LIMIT 1`,
+      [hash],
+    );
+    const sameName = await db.get("SELECT id, type, name, status FROM files WHERE name = $1 ORDER BY (status = 'imported') DESC, id LIMIT 1", [name]);
+    return { hash, exact, sameName };
   },
 
   // Returns one file INCLUDING its contents (a Buffer), or undefined.
@@ -89,22 +142,23 @@ module.exports = {
     const existing = await db.get("SELECT id, status FROM files WHERE type = $1 AND name = $2", [type, name]);
     if (existing && existing.status !== "new") {
       await db.run(
-        `UPDATE files SET pending_content = $2, pending_tags = $3, type_detection = $4 WHERE id = $1`,
-        [existing.id, content, JSON.stringify(cleanTags), detection && JSON.stringify(detection)],
+        `UPDATE files SET pending_content = $2, pending_tags = $3, type_detection = $4, pending_hash = $5 WHERE id = $1`,
+        [existing.id, content, JSON.stringify(cleanTags), detection && JSON.stringify(detection), hashOf(content)],
       );
       return existing.id;
     }
     const row = await db.get(
-      `INSERT INTO files (type, name, size, content, program, school, cohort, year, uploaded_at, status, uploaded_by, site_type, type_detection)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'new', $10, $11, $12)
+      `INSERT INTO files (type, name, size, content, program, school, cohort, year, uploaded_at, status, uploaded_by, site_type, type_detection, content_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'new', $10, $11, $12, $13)
        ON CONFLICT (type, name) DO UPDATE SET
          size = EXCLUDED.size, content = EXCLUDED.content,
          program = EXCLUDED.program, school = EXCLUDED.school,
          cohort = EXCLUDED.cohort, year = EXCLUDED.year,
          uploaded_at = EXCLUDED.uploaded_at, uploaded_by = EXCLUDED.uploaded_by,
-         site_type = EXCLUDED.site_type, type_detection = EXCLUDED.type_detection
+         site_type = EXCLUDED.site_type, type_detection = EXCLUDED.type_detection,
+         content_hash = EXCLUDED.content_hash
        RETURNING id`,
-      [type, name, content.length, content, cleanTags.program, cleanTags.school, cleanTags.cohort, cleanTags.year, new Date().toISOString(), userId || null, cleanTags.site_type, detection && JSON.stringify(detection)],
+      [type, name, content.length, content, cleanTags.program, cleanTags.school, cleanTags.cohort, cleanTags.year, new Date().toISOString(), userId || null, cleanTags.site_type, detection && JSON.stringify(detection), hashOf(content)],
     );
     return row.id;
   },

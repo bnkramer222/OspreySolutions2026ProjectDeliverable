@@ -1,0 +1,9 @@
+<% if (s.points && s.points.length) { %>
+  <ul class="highlights"><% s.points.forEach((p) => { %><li><%= p %></li><% }) %></ul>
+  <p class="note">Written by AI from the numbers in this report. Check it before sharing.</p>
+<% } else if (s.needsAsk) { %>
+  <p class="muted">The AI can write 3–4 plain-language sentences from this report's numbers.</p>
+  <a class="btn btn-sm no-print" href="<%= summaryUrl %>">Write summary</a>
+<% } else { %>
+  <p class="muted"><%= s.note || 'No summary yet.' %></p>
+<% } %>

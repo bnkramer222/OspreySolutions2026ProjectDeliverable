@@ -1,0 +1,19 @@
+<% if (!s.items.length) { %><p class="muted">No rating (1-5) questions in this data.</p><% } else {
+  const palette = ['#8c3b2e', '#d9917f', '#d9d3cd', '#7fb8c4', '#145c6b', '#0b3d47', '#062a31'];
+  const colorFor = (k, max) => max === 5 ? palette[k] : palette[Math.round((k / Math.max(1, max - 1)) * 4)]; %>
+  <p class="small muted" style="margin-bottom:10px">From <%= s.sourceText %> answers.</p>
+  <div class="spread">
+    <% s.items.forEach((i) => { %>
+      <div class="spread-row">
+        <span class="spread-label" title="<%= i.q.label %>"><%= i.q.label %></span>
+        <span class="spread-bar" role="img" aria-label="<%= i.q.label %>: <%= i.shares.map((v, k) => (k + 1) + ' = ' + Math.round(v) + '%').join(', ') %>">
+          <% i.shares.forEach((v, k) => { if (!v) return; %><i style="width:<%= v.toFixed(2) %>%;background:<%= colorFor(k, i.max) %>" title="Rated <%= k + 1 %>: <%= Math.round(v) %>% (<%= i.counts[k] %>)"><%= v >= 8 ? Math.round(v) + '%' : '' %></i><% }) %>
+        </span>
+        <span class="spread-n small muted"><%= i.n %></span>
+      </div>
+    <% }) %>
+  </div>
+  <div class="legend" style="margin-top:10px">
+    <% for (let k = 0; k < 5; k++) { %><span><i style="background:<%= palette[k] %>"></i><%= k === 0 ? '1 (lowest)' : k === 4 ? '5 (highest)' : k + 1 %></span><% } %>
+  </div>
+<% } %>

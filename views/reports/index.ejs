@@ -21,32 +21,78 @@
     </div>
   </div>
 
+  <nav class="mode-switch no-print" aria-label="Report type">
+    <a href="/reports" <%- request.mode === 'overview' ? 'aria-current="page"' : '' %>>
+      <strong>Overview</strong><span>All your survey data by school, region, program or year</span></a>
+    <a href="/reports?mode=compare" <%- request.mode === 'compare' ? 'aria-current="page"' : '' %>>
+      <strong>Compare pre &amp; post</strong><span>Pick a pre survey and its post to see what changed</span></a>
+  </nav>
+
   <div class="builder">
     <form class="builder-panel" id="builder" method="GET" action="/reports">
+      <% if (request.mode === 'compare') { %><input type="hidden" name="mode" value="compare"><% } %>
+      <input type="hidden" name="edited" value="1" id="edited" <%= request.template.id === 'custom' || request.mode === 'compare' ? '' : 'disabled' %>>
+      <% if (request.mode === 'compare') { %>
+        <section class="card">
+          <h3>Pick the two surveys</h3>
+          <% const preFiles = compareFiles.filter((f) => f.type === 'pre'), postFiles = compareFiles.filter((f) => f.type === 'post');
+             const fileText = (f) => f.name + ' · ' + [f.school, f.cohort].filter(Boolean).join(', ') + ' (' + f.row_count + ')'; %>
+          <% if (!preFiles.length || !postFiles.length) { %>
+            <p class="small muted">You need at least one imported pre-survey and one post-survey file. <a href="/files">Upload files</a></p>
+          <% } else { %>
+            <div class="stack">
+              <label class="field">1 · Pre survey (before)
+                <select name="preFile" data-auto data-pre>
+                  <option value="">Choose a pre-survey file…</option>
+                  <% preFiles.forEach((f) => { %><option value="<%= f.id %>" <%= request.filters.preFile == f.id ? 'selected' : '' %>><%= fileText(f) %></option><% }) %>
+                </select>
+              </label>
+              <label class="field">2 · Post survey (after)
+                <select name="postFile" data-auto>
+                  <option value="">Choose a post-survey file…</option>
+                  <% postFiles.forEach((f) => { %><option value="<%= f.id %>" <%= request.filters.postFile == f.id ? 'selected' : '' %>><%= fileText(f) %></option><% }) %>
+                </select>
+                <% if (request.suggestedPost) { %><span class="hint">✓ Picked the post survey that best matches (same school, program and cohort). Change it if needed.</span><% } %>
+              </label>
+            </div>
+          <% } %>
+        </section>
+      <% } else { %>
       <section class="card">
-        <h3>Report</h3>
-        <div class="template-list">
-          <% templates.forEach((t) => { %>
-            <label><input type="radio" name="template" value="<%= t.id %>" <%= request.template.id === t.id ? 'checked' : '' %> data-auto>
-              <span><strong><%= t.title %></strong><br><span class="small muted"><%= t.description %></span></span></label>
+        <label class="field">Ready-made report
+          <select name="template" data-auto data-template>
+            <% templates.forEach((t) => { %><option value="<%= t.id %>" <%= request.template.id === t.id ? 'selected' : '' %>><%= t.title %></option><% }) %>
+          </select>
+          <span class="hint"><%= request.template.description %></span>
+        </label>
+        <label class="field" style="margin-top:10px">Title on the report<input type="text" name="title" value="<%= request.title %>" maxlength="120"></label>
+      </section>
+      <% } %>
+
+      <% const ordered = [...request.modules.map((id) => modules.find((m) => m.id === id)).filter(Boolean), ...modules.filter((m) => !request.modules.includes(m.id))];
+         const activeFilters = filterDefs.filter((f) => request.filters[f.key]).length + (request.filters.surveys ? 1 : 0) + (request.filters.from || request.filters.to ? 1 : 0); %>
+      <details class="card panel-group" data-remember="sections">
+        <summary><strong>Sections</strong> <span class="muted small"><%= request.modules.length %> on</span></summary>
+        <p class="small muted" style="margin:8px 0">Tick what to include. ↑ ↓ sets the order in the report and PDF.</p>
+        <div class="module-list" id="module-list">
+          <% ordered.forEach((m) => { const on = request.modules.includes(m.id); %>
+            <div class="module-item<%= on ? ' is-on' : '' %>">
+              <label class="check" title="<%= m.description %>"><input type="checkbox" name="modules" value="<%= m.id %>" <%= on ? 'checked' : '' %> data-module>
+                <span><%= m.title %></span></label>
+              <% if (on) { %>
+                <span class="module-move">
+                  <button type="button" class="link-btn" data-move="-1" aria-label="Move <%= m.title %> up">↑</button>
+                  <button type="button" class="link-btn" data-move="1" aria-label="Move <%= m.title %> down">↓</button>
+                </span>
+              <% } %>
+            </div>
           <% }) %>
         </div>
-        <label class="field" style="margin-top:12px">Title on the report<input type="text" name="title" value="<%= request.title %>" maxlength="120"></label>
-      </section>
+      </details>
 
-      <section class="card">
-        <h3>Sections</h3>
-        <div class="module-list">
-          <% modules.forEach((m) => { %>
-            <label class="check"><input type="checkbox" name="modules" value="<%= m.id %>" <%= request.modules.includes(m.id) ? 'checked' : '' %> data-module>
-              <span><strong><%= m.title %></strong><br><span class="small muted"><%= m.description %></span></span></label>
-          <% }) %>
-        </div>
-      </section>
-
-      <section class="card">
-        <h3>Filters</h3>
-        <div class="stack">
+      <details class="card panel-group" data-remember="filters" <%= activeFilters ? 'open' : '' %>>
+        <summary><strong>Filters</strong> <span class="muted small"><%= activeFilters ? activeFilters + ' on' : 'none' %></span></summary>
+        <div class="filter-grid">
           <% filterDefs.forEach((f) => { %>
             <label class="field"><%= f.label %>
               <select name="<%= f.key %>" data-auto>
@@ -55,35 +101,35 @@
               </select>
             </label>
           <% }) %>
-          <label class="field">Surveys included
-            <select name="surveys" data-auto>
-              <option value="">All (pre, post and general)</option>
-              <option value="prepost" <%= request.filters.surveys === 'prepost' ? 'selected' : '' %>>Pre/post only</option>
-              <option value="general" <%= request.filters.surveys === 'general' ? 'selected' : '' %>>General surveys only</option>
-            </select>
-          </label>
-          <div class="form-grid" style="grid-template-columns:1fr 1fr">
-            <label class="field">Surveys from<input type="date" name="from" value="<%= request.filters.from || '' %>" data-auto></label>
-            <label class="field">to<input type="date" name="to" value="<%= request.filters.to || '' %>" data-auto></label>
-          </div>
+          <% if (request.mode !== 'compare') { %>
+            <label class="field">Surveys
+              <select name="surveys" data-auto>
+                <option value="">All</option>
+                <option value="prepost" <%= request.filters.surveys === 'prepost' ? 'selected' : '' %>>Pre/post only</option>
+                <option value="general" <%= request.filters.surveys === 'general' ? 'selected' : '' %>>General only</option>
+              </select>
+            </label>
+          <% } %>
+          <label class="field">From<input type="date" name="from" value="<%= request.filters.from || '' %>" data-auto></label>
+          <label class="field">To<input type="date" name="to" value="<%= request.filters.to || '' %>" data-auto></label>
         </div>
-      </section>
+        <% if (activeFilters) { %><a class="small" href="/reports<%= request.mode === 'compare' ? '?mode=compare' : '' %>">Clear filters</a><% } %>
+      </details>
 
-      <section class="card">
-        <h3>Options</h3>
-        <div class="stack">
+      <details class="card panel-group" data-remember="options">
+        <summary><strong>Options</strong></summary>
+        <div class="stack" style="margin-top:10px">
           <label class="check"><input type="checkbox" name="matched" value="1" <%= request.options.matchedOnly ? 'checked' : '' %> data-auto>
-            <span>Compare only students who took both surveys<br><span class="small muted">Recommended: a fair before/after comparison.</span></span></label>
+            <span>Compare only students who took both surveys <span class="small muted">(recommended)</span></span></label>
           <input type="hidden" name="matched" value="0" disabled id="matched-off">
           <label class="field">Hide groups smaller than
             <select name="minGroup" data-auto>
               <% [1, 5, 10].forEach((n) => { %><option value="<%= n %>" <%= request.options.minGroup === n ? 'selected' : '' %>><%= n === 1 ? "Don't hide" : n + ' students' %></option><% }) %>
             </select>
-            <span class="hint">Protects small classes in by-school and by-grade tables.</span>
           </label>
         </div>
-      </section>
-      <button class="btn" type="submit">Update report</button>
+      </details>
+      <noscript><button class="btn" type="submit">Update report</button></noscript>
     </form>
 
     <%# ---------- The report ---------- %>
@@ -100,10 +146,17 @@
         <% if (!report.counts.pre && !report.counts.post && !report.counts.general) { %>
           <div class="empty" style="padding:48px 0"><strong>No survey data matches these filters</strong>
             <% if (Object.keys(request.filters).length) { %>Try clearing a filter.<% } else { %>Import a pre- and post-survey file on the <a href="/files">Survey files</a> page first.<% } %></div>
-        <% } else { report.sections.forEach((s) => { %>
+        <% } else { %>
+          <% if (report.sections.length > 2) { %>
+            <nav class="report-jump no-print" aria-label="Jump to a section">
+              <span class="small muted">Jump to:</span>
+              <% report.sections.forEach((s) => { %><a href="#<%= s.id %>"><%= s.title %></a><% }) %>
+            </nav>
+          <% } %>
+          <% report.sections.forEach((s) => { %>
           <section class="module" id="<%= s.id %>">
             <div class="module-head"><h2><%= s.title %></h2><p><%= s.description %></p></div>
-            <%- include('modules/' + s.view, { s, fmt }) %>
+            <%- include('modules/' + s.view, { s, fmt, summaryUrl }) %>
           </section>
         <% }) } %>
       </div>
@@ -121,13 +174,44 @@
         form.submit();
       });
     });
-    // Ticking a section by hand switches to "Custom"
+    // Ticking or moving a section by hand switches to "Custom"
+    var markEdited = function () {
+      document.getElementById('edited').disabled = false;
+      var custom = form.querySelector('[data-template]');
+      if (custom) custom.value = 'custom';
+    };
     form.querySelectorAll('[data-module]').forEach(function (el) {
-      el.addEventListener('change', function () {
-        form.querySelector('input[name="template"][value="custom"]').checked = true;
+      el.addEventListener('change', function () { markEdited(); form.submit(); });
+    });
+    form.querySelectorAll('[data-move]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var item = btn.closest('.module-item');
+        var dir = Number(btn.dataset.move);
+        var other = dir < 0 ? item.previousElementSibling : item.nextElementSibling;
+        if (!other || !other.classList.contains('is-on')) return;
+        if (dir < 0) item.parentNode.insertBefore(item, other); else item.parentNode.insertBefore(other, item);
+        markEdited();
         form.submit();
       });
     });
+    // Picking a ready-made report uses its own sections again
+    var tpl = form.querySelector('[data-template]');
+    if (tpl) tpl.addEventListener('change', function () { document.getElementById('edited').disabled = tpl.value !== 'custom'; }, true);
+    // Panel groups remember whether they were open, so the page doesn't jump after each change
+    form.querySelectorAll('details[data-remember]').forEach(function (d) {
+      var key = 'reports-open-' + d.dataset.remember;
+      try { var v = sessionStorage.getItem(key); if (v !== null) d.open = v === '1'; } catch (e) {}
+      d.addEventListener('toggle', function () { try { sessionStorage.setItem(key, d.open ? '1' : '0'); } catch (e) {} });
+    });
+    // Keep the panel's own scroll position after the page reloads
+    try { var y = sessionStorage.getItem('reports-panel-y'); if (y) form.scrollTop = Number(y); } catch (e) {}
+    window.addEventListener('beforeunload', function () { try { sessionStorage.setItem('reports-panel-y', form.scrollTop); } catch (e) {} });
+    // A new pre file: let the app suggest its post file again
+    var pre = form.querySelector('[data-pre]');
+    if (pre) pre.addEventListener('change', function () {
+      var post = form.querySelector('select[name="postFile"]');
+      if (post) post.value = '';
+    }, true);
     form.addEventListener('submit', function () {
       document.getElementById('matched-off').disabled = form.querySelector('input[name="matched"][type="checkbox"]').checked;
     });
