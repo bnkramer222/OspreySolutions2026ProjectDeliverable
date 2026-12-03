@@ -28,7 +28,8 @@ const upload = multer({
   // already has them here.
   fileFilter: (req, file, cb) => {
     // /files/upload (no section in the URL) = detect pre/post automatically
-    const okType = !req.params.type || fileModel.TYPES.includes(req.params.type);
+    const okType =
+      !req.params.type || fileModel.TYPES.includes(req.params.type);
     const okExt = [".csv", ".xlsx"].includes(
       path.extname(file.originalname).toLowerCase(),
     );
@@ -69,7 +70,10 @@ const receiveFile = (req, res, next) =>
       req.uploadError = "A file is too large (4 MB max per upload).";
       return next();
     }
-    if (err && (err.code === "LIMIT_FILE_COUNT" || err.code === "LIMIT_UNEXPECTED_FILE")) {
+    if (
+      err &&
+      (err.code === "LIMIT_FILE_COUNT" || err.code === "LIMIT_UNEXPECTED_FILE")
+    ) {
       req.uploadError = "Too many files at once (20 max).";
       return next();
     }
@@ -91,6 +95,8 @@ router.get("/", controller.index);
 // POST /files/review/12/cancel   -> throw the upload away
 // POST /files/import/12          -> scrub a file uploaded before the scrubber
 router.get("/review/:id(\\d+)", controller.review);
+router.get("/review/:id(\\d+)/fixes.csv", controller.fileFixesCsv); // this file's fixes
+router.get("/fixes.csv", controller.commonFixesCsv); // most common fixes, every file
 router.post("/review/:id(\\d+)", readForm, controller.saveReview);
 router.post("/review/:id(\\d+)/approve", readForm, controller.saveReview);
 router.post("/review/:id(\\d+)/cancel", readForm, controller.cancelReview);
@@ -103,6 +109,9 @@ router.post("/import/:id(\\d+)", readForm, controller.importStored);
 router.get("/status", controller.status);
 router.get("/status/missing.csv", controller.missingCsv);
 router.post("/expects-post/:id(\\d+)", readForm, controller.setExpectsPost);
+
+// POST /files/12/type -> fix a file's survey type (pre / post / general)
+router.post("/:id(\\d+)/type", readForm, controller.changeType);
 
 // GET /files/pre or /files/post -> show just that section
 router.get("/:type(pre|post|general)", controller.section);

@@ -1,6 +1,9 @@
 <% const shown = s.rows.filter((r) => !r.hidden); %>
-<% if (!shown.length) { %><p class="muted">No <%= s.noun %> has enough students to show (privacy minimum).</p><% } else { %>
-  <div class="table-wrap"><table class="table">
+<% if (!shown.length) { %><p class="muted">No <%= s.noun %> has enough students to show (privacy minimum).</p><% } else { const top = shown.slice(0, 12); %>
+  <%- include('../partials/bars', { series: [{ name: '', color: 'var(--post)' }], max: Math.max(...top.map((r) => r.n), 1),
+        ticks: [0], tickText: () => '', ariaLabel: 'Students by ' + s.noun,
+        items: top.map((r) => ({ label: String(r.name), values: [r.n], text: [r.n + ' students'] })) }) %>
+  <div class="table-wrap" style="margin-top:12px"><table class="table">
     <thead><tr><% s.table.columns.forEach((c, i) => { if (i === 5 && !s.hasQuiz) return; %><th class="<%= i ? 'num' : '' %>"><%= c %></th><% }) %></tr></thead>
     <tbody>
       <% shown.forEach((r) => { %>

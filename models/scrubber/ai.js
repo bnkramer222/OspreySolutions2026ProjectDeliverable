@@ -167,4 +167,19 @@ async function suggestSurveyType(info) {
   return { ok: true, data: { type, reason: String(result.data.reason || "").slice(0, 160) } };
 }
 
-module.exports = { available, usageToday, suggestColumns, suggestValues, suggestSurveyType, get MODEL() { return activeModel; } };
+// Plain-language summary of a finished report. Sent ONLY the report's own
+// tables (totals, averages, percentages) and filter text, never student rows.
+// -> { points: ["...", "...", "..."] }
+async function summarizeReport(info) {
+  const system =
+    "You write short, plain-language summaries of survey results for a youth financial-literacy nonprofit's staff, sponsors and board. " +
+    'Reply with JSON: {"points": ["...", "...", "..."]} with 3 to 4 sentences. Use only the numbers given; never invent numbers. ' +
+    "Lead with the most important result, mention one area that changed little if there is one, and keep each sentence under 30 words. " +
+    "If there is too little data, say so in one sentence.";
+  const result = await askJson(system, JSON.stringify(info).slice(0, 12000));
+  if (!result.ok) return result;
+  const points = (Array.isArray(result.data.points) ? result.data.points : []).map((p) => String(p).trim().slice(0, 300)).filter(Boolean).slice(0, 4);
+  return { ok: true, data: { points } };
+}
+
+module.exports = { summarizeReport, available, usageToday, suggestColumns, suggestValues, suggestSurveyType, get MODEL() { return activeModel; } };

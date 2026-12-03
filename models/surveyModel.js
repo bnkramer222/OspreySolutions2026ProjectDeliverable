@@ -86,15 +86,42 @@ async function moveSection(fileId, type, detection) {
   await db.run("UPDATE files SET type = $2, type_detection = COALESCE($3, type_detection) WHERE id = $1", [fileId, type, detection ? JSON.stringify(detection) : null]);
 }
 
+// Fixes a file's survey type after the fact (the AI guessed wrong).
+// Works for imported files too: their saved responses move with them.
+// Files whose rows each carry their own type (a survey type column) can't be changed here.
+async function changeType(fileId, type) {
+  const file = await db.get("SELECT id, name, type, status, type_detection FROM files WHERE id = $1", [fileId]);
+  if (!file) throw new Error("File not found");
+  if (!["pre", "post", "general"].includes(type) || file.type === type) return file;
+  if (file.type_detection && file.type_detection.source === "column")
+    throw new Error(`"${file.name}" has a survey type column, so each row sets its own type. Fix the column in the file and upload it again.`);
+  const label = { pre: "Pre-Survey", post: "Post-Survey", general: "General survey" }[type];
+  const clash = await db.get("SELECT id FROM files WHERE type = $1 AND name = $2 AND id <> $3", [type, file.name, fileId]);
+  if (clash) throw new Error(`The ${label} section already has a file called "${file.name}". Rename one of them first.`);
+  const detection = JSON.stringify({ source: "admin", detail: "Changed in the file list." });
+  await db.transaction(async (tx) => {
+    await tx.query("UPDATE files SET type = $2, type_detection = $3 WHERE id = $1", [fileId, type, detection]);
+    await tx.query("UPDATE survey_responses SET survey_type = $2 WHERE file_id = $1", [fileId, type]);
+  });
+  return { ...file, type };
+}
+
 // Writes the approved rows. Everything happens in one transaction,
 // so a failure never leaves half a file in the database.
-async function approve(fileId, userId) {
+// options.skipExisting = leave out students whose response is already saved
+// from another file (same student ID, survey type, program and cohort)
+async function approve(fileId, userId, options = {}) {
   const file = await db.get("SELECT id, type, staging, pending_tags, status, type_detection FROM files WHERE id = $1", [fileId]);
   if (!file || !file.staging) throw new Error("Nothing is waiting for review for this file.");
   if (file.type_detection && file.type_detection.source === "unknown")
     throw new Error("Choose whether this is a pre-, post- or general survey before importing.");
   const { result, overrides } = file.staging;
-  const rows = result.rows.map((r) => ({
+  let sourceRows = result.rows;
+  if (options.skipExisting) {
+    const existing = await alreadyImported(fileId, result.rows);
+    sourceRows = result.rows.filter((r) => !existing.has(matchKey(r)));
+  }
+  const rows = sourceRows.map((r) => ({
     survey_type: r.survey_type,
     participant_id: r.participant_id || null,
     program: r.program || null,
@@ -149,6 +176,7 @@ async function approve(fileId, userId) {
          uploaded_at = CASE WHEN pending_content IS NULL THEN uploaded_at
                             ELSE to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') END,
          content = COALESCE(pending_content, content), pending_content = NULL, pending_tags = NULL,
+         content_hash = COALESCE(pending_hash, content_hash), pending_hash = NULL,
          program = COALESCE($4, program), school = COALESCE($5, school), cohort = COALESCE($6, cohort), year = COALESCE($7, year),
          site_type = COALESCE($9, site_type),
          uploaded_by = COALESCE($8, uploaded_by)
@@ -159,13 +187,29 @@ async function approve(fileId, userId) {
   return rows.length;
 }
 
+// Duplicate check: which of these rows already have a saved response from
+// ANOTHER file (same student ID + survey type + program + cohort).
+// Returns a Set of matchKey() strings.
+const matchKey = (r) => [r.participant_id, r.survey_type, r.program || "", r.cohort || ""].join("|");
+async function alreadyImported(fileId, rows) {
+  const ids = [...new Set(rows.map((r) => r.participant_id).filter(Boolean))];
+  if (!ids.length) return new Set();
+  const found = await db.all(
+    `SELECT participant_id, survey_type, program, cohort FROM survey_responses
+     WHERE file_id <> $1 AND participant_id = ANY($2::text[])`,
+    [fileId, ids],
+  );
+  const have = new Set(found.map(matchKey));
+  return new Set(rows.filter((r) => r.participant_id && have.has(matchKey(r))).map(matchKey));
+}
+
 // Cancels a pending upload. A brand-new file is removed; a re-upload
 // is dropped and the previous version stays as it was.
 async function discard(fileId) {
   const file = await db.get("SELECT status FROM files WHERE id = $1", [fileId]);
   if (!file) return;
   if (file.status === "new") await db.run("DELETE FROM files WHERE id = $1", [fileId]);
-  else await db.run("UPDATE files SET staging = NULL, pending_content = NULL, pending_tags = NULL WHERE id = $1", [fileId]);
+  else await db.run("UPDATE files SET staging = NULL, pending_content = NULL, pending_tags = NULL, pending_hash = NULL WHERE id = $1", [fileId]);
 }
 
 async function getStaged(fileId) {
@@ -175,6 +219,22 @@ async function getStaged(fileId) {
      FROM files WHERE id = $1`,
     [fileId],
   );
+}
+
+// The most common fixes across every imported file (from each file's scrub report)
+async function commonFixes(limit = 500) {
+  const reports = await db.all("SELECT scrub_report FROM files WHERE scrub_report IS NOT NULL");
+  const totals = new Map();
+  for (const { scrub_report: report } of reports) {
+    for (const c of (report && report.changes) || []) {
+      const key = [c.field, String(c.from).toLowerCase(), c.to].join("|");
+      const t = totals.get(key) || { field: c.field, from: c.from, to: c.to, count: 0, files: 0, source: c.source };
+      t.count += c.count || 0;
+      t.files += 1;
+      totals.set(key, t);
+    }
+  }
+  return [...totals.values()].sort((a, b) => b.count - a.count || b.files - a.files).slice(0, limit);
 }
 
 // ---------- Read helpers for the dashboard ----------
@@ -289,4 +349,4 @@ async function responses({ type, search, school, page = 1, perPage = 50 }) {
   return { total, rows, page: Math.max(1, page), pages: Math.max(1, Math.ceil(total / perPage)) };
 }
 
-module.exports = { questions, updateQuestion, completion, prepare, approve, discard, moveSection, detectSurveyType: (buffer, name) => scrub.detectSurveyType(buffer, name, ai), getStaged, overview, recentImports, schools, responses, aiUsage: ai.usageToday, FIELDS: F.ALL_FIELDS };
+module.exports = { alreadyImported, matchKey, commonFixes, changeType, questions, updateQuestion, completion, prepare, approve, discard, moveSection, detectSurveyType: (buffer, name) => scrub.detectSurveyType(buffer, name, ai), getStaged, overview, recentImports, schools, responses, aiUsage: ai.usageToday, FIELDS: F.ALL_FIELDS };

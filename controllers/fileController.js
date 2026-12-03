@@ -17,12 +17,6 @@ const F = require("../models/scrubber/fields");
 // Heading text for each section. Add a line here to add a new section.
 const LABELS = { pre: "Pre-Survey", post: "Post-Survey", general: "General survey" };
 
-const buildSection = async (type) => ({
-  type,
-  label: LABELS[type],
-  files: await fileModel.getAll(type),
-});
-
 // Data every version of the files page needs
 const pageData = async (req) => ({
   programs: fileModel.PROGRAMS, // dropdown choices (story #41)
@@ -35,18 +29,43 @@ const pageData = async (req) => ({
 });
 
 // Sends the user back to a page with a green or red message.
-const sendBack = (res, url, key, text) => res.redirect(`${url}?${key}=${encodeURIComponent(text)}`);
+const sendBack = (res, url, key, text) => res.redirect(`${url}${url.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(text)}`);
 
-// GET /files  -> both sections.  GET /files/pre or /files/post -> one section.
+// Only send people back to a /files page (never to another site)
+const safeBack = (v, fallback = "/files") => (typeof v === "string" && /^\/files(\/status)?(\?|$)/.test(v) ? v : fallback);
+
+// GET /files -> one list of every file, with a simple filter row:
+//   ?type=pre|post|general  ?q=search  ?program=  ?year=  ?status=review|imported|not-imported
+// GET /files/pre (old links) -> the same list filtered to that type
 exports.index = async (req, res, next) => {
-  const type = req.params.type;
-  if (type && !fileModel.TYPES.includes(type)) return res.status(404).send("Page not found");
+  if (req.params.type && !fileModel.TYPES.includes(req.params.type)) return res.status(404).send("Page not found");
+  const type = req.params.type || (fileModel.TYPES.includes(req.query.type) ? req.query.type : "");
+  const clean = (v) => (typeof v === "string" ? v.trim().slice(0, 100) : "");
+  const filters = {
+    type,
+    q: clean(req.query.q),
+    program: fileModel.PROGRAMS.includes(req.query.program) ? req.query.program : "",
+    year: fileModel.YEARS.includes(req.query.year) ? req.query.year : "",
+    status: ["review", "imported", "not-imported"].includes(req.query.status) ? req.query.status : "",
+  };
   try {
+    const [files, counts] = await Promise.all([fileModel.list(filters), fileModel.counts()]);
+    // Link that keeps the other filters but changes one of them
+    const linkWith = (changes) => {
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries({ ...filters, ...changes })) if (v) params.set(k, v);
+      const qs = params.toString();
+      return `/files${qs ? "?" + qs : ""}`;
+    };
     res.render("files/index", {
-      title: type ? `${LABELS[type]} files` : "Survey files",
-      basePath: type ? `/files/${type}` : "/files",
+      title: "Survey files",
+      basePath: linkWith({}),
       current: type || "all",
-      sections: await Promise.all((type ? [type] : fileModel.TYPES).map(buildSection)),
+      files,
+      counts,
+      filters,
+      moreFiltersOn: Boolean(filters.program || filters.year || filters.status),
+      linkWith,
       ...(await pageData(req)),
     });
   } catch (err) {
@@ -55,12 +74,26 @@ exports.index = async (req, res, next) => {
 };
 exports.section = exports.index;
 
+// POST /files/12/type -> fix the survey type the AI picked
+exports.changeType = async (req, res, next) => {
+  const back = safeBack(req.body.returnTo);
+  try {
+    const type = req.body.type;
+    if (!fileModel.TYPES.includes(type)) return sendBack(res, back, "error", "Choose pre, post or general.");
+    const file = await surveyModel.changeType(Number(req.params.id), type);
+    sendBack(res, back, "success", `"${file.name}" is now marked as ${LABELS[type]}.`);
+  } catch (err) {
+    if (/already has|can't|couldn't|survey type column|not found/i.test(err.message)) return sendBack(res, back, "error", err.message);
+    next(err);
+  }
+};
+
 // POST /files/pre/upload  or  POST /files/post/upload
 // multer (routes file) has ALREADY checked the tags and read the files
 // into memory (req.files[i].buffer). Here we save each one, run the
 // scrubber, and send the admin to review them one after another.
 exports.upload = async (req, res, next) => {
-  const back = ["/files", "/files/pre", "/files/post", "/files/general"].includes(req.body.returnTo) ? req.body.returnTo : "/files";
+  const back = safeBack(req.body.returnTo);
   const files = req.files || [];
   const skipped = req.skipped || [];
 
@@ -77,6 +110,12 @@ exports.upload = async (req, res, next) => {
   for (const f of files) {
     const name = path.basename(f.originalname);
     try {
+      // Duplicate check 1: the exact same file (same bytes), even under another name -> skip it
+      const dupes = await fileModel.findDuplicates(name, f.buffer);
+      if (dupes.exact) {
+        failed.push(`"${name}" is the exact same file as "${dupes.exact.name}", which is already uploaded, so it was skipped`);
+        continue;
+      }
       // Pre, post or general: chosen on the form, or worked out from the file
       // (survey type column, file name, sheet name, title row, then AI).
       let type = chosen;
@@ -84,6 +123,12 @@ exports.upload = async (req, res, next) => {
       if (!chosen) {
         detection = await surveyModel.detectSurveyType(f.buffer, name);
         type = detection.type || "pre"; // unknown: the admin chooses on the review page
+      }
+      // Duplicate check 2: same name as a file already imported in another section
+      // -> treat it as a new version of that file (the old one keeps working until approved)
+      if (dupes.sameName && dupes.sameName.status !== "new" && dupes.sameName.type !== type && detection.source !== "column") {
+        type = dupes.sameName.type;
+        detection = { source: "same name", detail: `A file called "${name}" was already imported here, so this upload is treated as a new version of it.` };
       }
       const id = await fileModel.save(type, name, f.buffer, tags, req.session.user.id, detection);
       try {
@@ -98,7 +143,7 @@ exports.upload = async (req, res, next) => {
     }
   }
 
-  if (!queue.length) return sendBack(res, back, "error", failed.join(" "));
+  if (!queue.length) return sendBack(res, back, "error", failed.join(". ") + ".");
   req.session.reviewQueue = queue;
   await saveSession(req);
   const note = queue.length > 1 ? `${queue.length} files uploaded. Review each one, then approve it.` : "";
@@ -148,7 +193,10 @@ exports.review = async (req, res, next) => {
     const { result, overrides } = file.staging;
     const queue = req.session.reviewQueue || [];
     const position = queue.indexOf(file.id);
+    // Duplicate check 3: students in this file whose response is already saved from another file
+    const existing = await surveyModel.alreadyImported(file.id, result.rows);
     res.render("files/review", {
+      duplicates: { overlap: existing.size, total: result.rows.length },
       batch: position >= 0 && queue.length > 1 ? { index: position + 1, total: queue.length, next: queue[position + 1] || null } : null,
       detection: file.type_detection || { source: "chosen", detail: "" },
       title: `Review ${file.name}`,
@@ -199,7 +247,7 @@ exports.saveReview = async (req, res, next) => {
     }
     if (typeChanged || !sameOverrides(overrides, file.staging.overrides)) await surveyModel.prepare(id, { ...overrides, reuseAi: true });
     if (!approving) return sendBack(res, `/files/review/${id}`, "success", "Updated. Check the preview below.");
-    const count = await surveyModel.approve(id, req.session.user.id);
+    const count = await surveyModel.approve(id, req.session.user.id, { skipExisting: req.body.skipExisting === "1" });
     const finalType = picked || file.type;
     const message = `✓ "${file.name}" imported: ${count} ${count === 1 ? "response" : "responses"} added to ${LABELS[finalType]} data.`;
     const next = await nextInQueue(req, id);
@@ -247,7 +295,7 @@ exports.remove = async (req, res, next) => {
   const { type } = req.params;
   const name = path.basename(req.params.name);
   if (!fileModel.TYPES.includes(type)) return res.status(404).send("Page not found");
-  const back = req.body.returnTo === "/files" ? "/files" : `/files/${type}`;
+  const back = safeBack(req.body.returnTo);
 
   // Double-check the typed word here too, in case the page's JavaScript was skipped
   if ((req.body.confirmText || "").trim() !== "DELETE")
@@ -262,6 +310,35 @@ exports.remove = async (req, res, next) => {
   if (result === "deleted") return sendBack(res, back, "success", `✓ "${name}" and its survey responses were deleted.`);
   if (result === "missing") return sendBack(res, back, "error", `"${name}" was not found. It may already be deleted.`);
   return sendBack(res, back, "error", `"${name}" could not be deleted. Please try again.`);
+};
+
+// CSV helpers for the fixes exports
+const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+const sendCsv = (res, name, rows) => res.attachment(name).type("text/csv").send("\ufeff" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n"));
+const SOURCE_TEXT = { rule: "Rule", saved: "Saved fix", ai: "AI suggestion", admin: "Staff choice", auto: "New question", empty: "Empty" };
+
+// GET /files/review/12/fixes.csv -> every fix the scrubber made to this file
+exports.fileFixesCsv = async (req, res, next) => {
+  try {
+    const file = await surveyModel.getStaged(Number(req.params.id));
+    if (!file || !file.staging) return res.status(404).send("File not found");
+    const changes = [...file.staging.result.changes].sort((a, b) => b.count - a.count);
+    const name = `fixes_${file.name.replace(/\.[a-z]+$/i, "")}`.replace(/[^a-z0-9]+/gi, "_");
+    sendCsv(res, `${name}.csv`, [["Field", "Before", "After", "Rows", "Source"], ...changes.map((c) => [c.field, c.from, c.to, c.count, SOURCE_TEXT[c.source] || c.source])]);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// GET /files/fixes.csv -> the most common fixes across every imported file,
+// so PTAT can see which mistakes keep coming up and fix the survey forms
+exports.commonFixesCsv = async (req, res, next) => {
+  try {
+    const rows = await surveyModel.commonFixes();
+    sendCsv(res, "most_common_fixes.csv", [["Field", "Before", "After", "Times fixed", "Files", "Source"], ...rows.map((r) => [r.field, r.from, r.to, r.count, r.files, SOURCE_TEXT[r.source] || r.source])]);
+  } catch (err) {
+    next(err);
+  }
 };
 
 // GET /files/status -> which groups still need post-surveys
@@ -300,7 +377,7 @@ exports.missingCsv = async (req, res, next) => {
 exports.setExpectsPost = async (req, res, next) => {
   try {
     await fileModel.setExpectsPost(Number(req.params.id), req.body.expectsPost === "1");
-    const back = ["/files", "/files/pre", "/files/status"].includes(req.body.returnTo) ? req.body.returnTo : "/files/pre";
+    const back = safeBack(req.body.returnTo);
     res.redirect(back);
   } catch (err) {
     next(err);

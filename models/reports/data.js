@@ -22,6 +22,7 @@ const FILTERS = [
   { key: "cohort", label: "Cohort", column: "cohort" },
   { key: "year", label: "Academic year", column: "year" },
   { key: "grade", label: "Grade level", column: "grade_level" },
+  { key: "location", label: "Location / region", column: "location" },
 ];
 
 // Values to offer in each filter dropdown
@@ -48,11 +49,17 @@ async function load(filters = {}) {
   if (filters.to) where.push(`survey_date <= $${params.push(filters.to)}`);
   if (filters.surveys === "prepost") where.push("survey_type IN ('pre', 'post')");
   if (filters.surveys === "general") where.push("survey_type = 'general'");
+  // Compare mode: one specific pre file against one specific post file
+  if (filters.preFile || filters.postFile) {
+    where.push("survey_type IN ('pre', 'post')");
+    if (filters.preFile) where.push(`(survey_type <> 'pre' OR file_id = $${params.push(Number(filters.preFile))})`);
+    if (filters.postFile) where.push(`(survey_type <> 'post' OR file_id = $${params.push(Number(filters.postFile))})`);
+  }
   const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
   const [rows, questions] = await Promise.all([
     db.all(
-      `SELECT id, survey_type, participant_id, program, school, site_type, location, grade_level, cohort, year, survey_date, answers, expects_post
+      `SELECT id, file_id, survey_type, participant_id, program, school, site_type, location, grade_level, cohort, year, survey_date, answers, expects_post
        FROM all_responses ${clause} ORDER BY id`,
       params,
     ),
@@ -73,7 +80,7 @@ async function load(filters = {}) {
   const pairs = [];
   for (const [k, p] of preBy) {
     const q = postBy.get(k);
-    if (q) pairs.push({ expectsPost: p.expects_post !== false, id: p.participant_id, school: p.school, site_type: p.site_type, program: p.program, cohort: p.cohort, year: p.year, grade_level: p.grade_level, pre: p.answers, post: q.answers });
+    if (q) pairs.push({ expectsPost: p.expects_post !== false, id: p.participant_id, location: p.location, school: p.school, site_type: p.site_type, program: p.program, cohort: p.cohort, year: p.year, grade_level: p.grade_level, pre: p.answers, post: q.answers });
   }
 
   // Only questions that appear in the filtered data
@@ -146,4 +153,32 @@ const fmt = {
   unit: (q) => (q.kind === "scale" ? ` / ${q.max_value || 5}` : q.kind === "yesno" ? " said yes" : ""),
 };
 
-module.exports = { FILTERS, filterOptions, load, compare, growth, students, avg, nums, pctYes, fmt };
+// Imported pre and post files for the Compare screen's two dropdowns
+async function compareFiles() {
+  return db.all(
+    `SELECT id, type, name, program, school, cohort, year, row_count FROM files
+     WHERE type IN ('pre', 'post') AND status = 'imported' ORDER BY school NULLS LAST, cohort NULLS LAST, name`,
+  );
+}
+
+// The post file that best matches a pre file: same school, program and cohort,
+// then the one sharing the most student IDs
+async function suggestPost(preFileId) {
+  const row = await db.get(
+    `SELECT post.id
+     FROM files pre JOIN files post ON post.type = 'post' AND post.status = 'imported'
+     LEFT JOIN LATERAL (
+       SELECT count(DISTINCT b.participant_id)::int AS shared
+       FROM survey_responses a JOIN survey_responses b ON b.participant_id = a.participant_id AND b.file_id = post.id
+       WHERE a.file_id = pre.id
+     ) m ON true
+     WHERE pre.id = $1
+     ORDER BY (coalesce(post.school,'') = coalesce(pre.school,'') AND coalesce(post.program,'') = coalesce(pre.program,'')
+               AND coalesce(post.cohort,'') = coalesce(pre.cohort,'')) DESC, m.shared DESC NULLS LAST, post.id DESC
+     LIMIT 1`,
+    [Number(preFileId)],
+  );
+  return row ? row.id : null;
+}
+
+module.exports = { compareFiles, suggestPost, FILTERS, filterOptions, load, compare, growth, students, avg, nums, pctYes, fmt };

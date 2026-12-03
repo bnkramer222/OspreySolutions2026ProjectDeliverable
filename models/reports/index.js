@@ -10,20 +10,28 @@ const data = require("./data");
 
 const MODULES = [
   require("./modules/overview"),
+  require("./modules/matching"),
+  require("./modules/summary"),
   require("./modules/highlights"),
   require("./modules/knowledge"),
   require("./modules/behavior"),
   require("./modules/growth"),
   require("./modules/general"),
+  require("./modules/spread"),
   ...require("./modules/breakdown"),
 ];
 const byId = Object.fromEntries(MODULES.map((m) => [m.id, m]));
 
+// Sections shown on the Compare pre & post screen
+const COMPARE_MODULES = ["matching", "highlights", "summary", "knowledge", "behavior", "growth", "spread"];
+
 // Ready-made reports for the most common requests
 const TEMPLATES = [
+  { id: "quick", title: "Quick summary", description: "The headline numbers and findings.", modules: ["overview", "highlights", "summary", "knowledge"] },
   { id: "grant", title: "Grant application", description: "Reach, outcomes and key findings.", modules: ["overview", "highlights", "knowledge", "behavior", "growth"] },
   { id: "sponsor", title: "Sponsor update", description: "Short summary with results by school.", modules: ["overview", "highlights", "by_school"] },
-  { id: "impact", title: "Full impact report", description: "Every section, including general surveys.", modules: MODULES.map((m) => m.id) },
+  { id: "board", title: "Board meeting", description: "Reach, results by region and change over time.", modules: ["overview", "highlights", "summary", "by_location", "by_year", "growth"] },
+  { id: "impact", title: "Full impact report", description: "Every section, including general surveys.", modules: MODULES.map((m) => m.id).filter((id) => id !== "summary") },
   { id: "custom", title: "Custom", description: "Pick your own sections.", modules: null },
 ];
 
@@ -54,4 +62,4 @@ function toCsv(report, meta) {
   return "﻿" + lines.map((l) => l.map(esc).join(",")).join("\r\n");
 }
 
-module.exports = { MODULES, TEMPLATES, FILTERS: data.FILTERS, filterOptions: data.filterOptions, build, toCsv, fmt: data.fmt };
+module.exports = { COMPARE_MODULES, compareFiles: data.compareFiles, suggestPost: data.suggestPost, MODULES, TEMPLATES, FILTERS: data.FILTERS, filterOptions: data.filterOptions, build, toCsv, fmt: data.fmt };

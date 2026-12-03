@@ -1,54 +1,46 @@
 <%#
   VIEW - Survey files (Brandon)
-  Upload a pre- or post-survey file, see every file and its import status.
-  Data from fileController: title, basePath, current ('all'|'pre'|'post'),
-  sections = [{ type, label, files }], programs, years, labels, aiUsage,
-  success, error
+  Upload survey files (pre/post/general is detected automatically), then
+  one list of every file with a simple filter row.
+  Data from fileController: title, basePath, current, files, counts,
+  filters, moreFiltersOn, linkWith(), programs, years, siteTypes, labels,
+  aiUsage, success, error
 %>
 <%- include('../partials/header') %>
+<%
+  const typeLabel = { pre: 'Pre', post: 'Post', general: 'General' };
+  const sourceText = (src) => !src || src === 'admin' ? 'You' : src === 'AI' ? 'AI' : src === 'unknown' ? '?' : src === 'column' ? 'File' : 'Auto';
+  const sourceTitle = (src) => !src ? 'Chosen when uploading' : src === 'admin' ? 'Set by staff' : src === 'AI' ? 'Picked by AI' : src === 'unknown' ? 'Not known yet: choose one' : src === 'column' ? 'Each row has its own survey type' : 'Worked out from the ' + src;
+%>
 <div class="page">
   <div class="page-head">
     <div>
       <div class="eyebrow">File Management</div>
       <h1>Survey files</h1>
-      <p>Upload pre- and post-survey results as CSV or Excel. The data scrubber cleans each file and shows you every change before anything is saved.</p>
+      <p>Upload survey results as CSV or Excel. The app works out whether each file is a pre, post or general survey, cleans it, and shows you every change before anything is saved.</p>
+    </div>
+    <div class="page-actions">
+      <a class="btn btn-ghost" href="/files/fixes.csv" title="Which messy values come up most often, across every imported file">Most common fixes (CSV)</a>
+      <a class="btn btn-ghost" href="/files/status">Pre/post status →</a>
     </div>
   </div>
-
-  <nav class="tabs" aria-label="Survey sections">
-    <a href="/files" <%- current === 'all' ? 'aria-current="page"' : '' %>>All files</a>
-    <a href="/files/pre" <%- current === 'pre' ? 'aria-current="page"' : '' %>>Pre-Survey</a>
-    <a href="/files/post" <%- current === 'post' ? 'aria-current="page"' : '' %>>Post-Survey</a>
-    <a href="/files/general" <%- current === 'general' ? 'aria-current="page"' : '' %>>General</a>
-    <a href="/files/status" <%- current === 'status' ? 'aria-current="page"' : '' %>>Pre/post status</a>
-  </nav>
 
   <% if (success) { %><div class="alert alert-ok" role="status"><%= success %></div><% } %>
   <% if (error) { %><div class="alert alert-err" role="alert"><%= error %></div><% } %>
 
-  <%# ---- Upload (story #5 + tags from story #41) ----
-      The form's action is set by the Pre/Post choice. The tag fields come
-      BEFORE the file input so the server can check them first. %>
-  <section class="card">
-    <div class="card-head">
-      <div><h2>Upload a survey file</h2><p>Tags fill in anything the file leaves out, like the site or cohort. A seminar or community group works the same as a school.</p></div>
-      <span class="small muted" title="AI suggestions use Groq's free tier">
-        <% if (aiUsage.enabled) { %>AI suggestions on · <%= aiUsage.requests %> request<%= aiUsage.requests === 1 ? '' : 's' %> today<% } else { %>AI suggestions off (no GROQ_API_KEY). Rules still clean the file.<% } %>
-      </span>
-    </div>
-    <form id="upload-form" class="dropzone" action="/files/upload" method="POST" enctype="multipart/form-data">
+  <%# ---- Upload (story #5 + tags from story #41). Pre/post/general is detected automatically. ---- %>
+  <details class="card upload-card" <%= counts.all === 0 || error ? 'open' : '' %>>
+    <summary>
+      <div><h2>Upload survey files</h2><p class="small muted">The survey type is detected from the file. You can change it later.</p></div>
+      <span class="btn btn-sm">Upload</span>
+    </summary>
+    <p class="small muted" style="margin-bottom:12px">
+      <% if (aiUsage.enabled) { %>AI on · <%= aiUsage.requests %> request<%= aiUsage.requests === 1 ? '' : 's' %> today<% } else { %>AI off (no GROQ_API_KEY). Rules still detect and clean files.<% } %>
+    </p>
+    <form id="upload-form" action="/files/upload" method="POST" enctype="multipart/form-data">
       <input type="hidden" name="returnTo" value="<%= basePath %>">
-      <div class="form-grid">
-        <fieldset class="field span-2" style="border:0;padding:0;margin:0">
-          <legend style="padding:0;margin-bottom:6px">Survey type</legend>
-          <div class="row">
-            <label class="check"><input type="radio" name="survey" value="auto" checked> Detect automatically</label>
-            <label class="check"><input type="radio" name="survey" value="pre"> Pre</label>
-            <label class="check"><input type="radio" name="survey" value="post"> Post</label>
-            <label class="check"><input type="radio" name="survey" value="general"> General</label>
-          </div>
-          <span class="hint">Pre/post = before and after a program. General = a one-off survey (event feedback, a check-in). If it can't tell, you choose on the next page.</span>
-        </fieldset>
+      <input type="hidden" name="survey" value="auto">
+      <div class="form-grid upload-grid">
         <label class="field">Program *
           <select name="program" required>
             <option value="">Choose…</option>
@@ -56,13 +48,7 @@
           </select>
         </label>
         <label class="field">School / site *
-          <input type="text" name="school" maxlength="120" placeholder="e.g. Lincoln High School, Money Moves Seminar" required>
-        </label>
-        <label class="field">Site type
-          <select name="site_type">
-            <option value="">Work it out from the name</option>
-            <% siteTypes.forEach((t) => { %><option><%= t %></option><% }) %>
-          </select>
+          <input type="text" name="school" maxlength="120" placeholder="e.g. Lincoln High School" required>
         </label>
         <label class="field">Cohort
           <input type="text" name="cohort" maxlength="60" placeholder="e.g. Fall 2026">
@@ -73,72 +59,130 @@
             <% years.forEach((y) => { %><option><%= y %></option><% }) %>
           </select>
         </label>
-        <label class="field span-2">Survey files (CSV or Excel .xlsx) *
+        <details class="span-all upload-more">
+          <summary>More details (optional)</summary>
+          <label class="field" style="max-width:320px;margin-top:10px">Site type
+            <select name="site_type">
+              <option value="">Work it out from the name</option>
+              <% siteTypes.forEach((t) => { %><option><%= t %></option><% }) %>
+            </select>
+          </label>
+        </details>
+        <label class="field span-all">Survey files (CSV or Excel .xlsx) *
           <input type="file" name="surveyFile" accept=".csv,.xlsx" multiple required>
-          <span class="hint">Choose one or several (up to 20, 4 MB in total). They share the tags above, and you review each one.</span>
+          <span class="hint">Choose one or several (up to 20, 4 MB in total). They share the details above, and you review each one.</span>
         </label>
-        <button class="btn" type="submit">Upload &amp; check</button>
+        <div class="span-all"><button class="btn" type="submit">Upload &amp; check</button></div>
       </div>
     </form>
-  </section>
+  </details>
 
-  <% sections.forEach(({ type, label, files }) => { %>
-    <section class="card card-flush">
-      <div class="card-head">
-        <h2><%= label %> <span class="muted small">· <%= files.length %> <%= files.length === 1 ? 'file' : 'files' %></span></h2>
-      </div>
-      <% if (files.length === 0) { %>
-        <div class="empty"><strong>No <%= label.toLowerCase() %> files yet</strong>Upload one above to get started.</div>
-      <% } else { %>
-        <div class="table-wrap">
-          <table class="table">
-            <thead><tr><th>File</th><th>Status</th><th>Program</th><th>School / site</th><th>Cohort</th><th>Year</th><th>Uploaded</th><th><span class="sr-only">Actions</span></th></tr></thead>
-            <tbody>
-              <% files.forEach((f) => {
-                   const fileUrl = '/files/' + type + '/' + encodeURIComponent(f.name);
-                   const sizeText = (f.size / 1024).toFixed(1) + ' KB'; %>
-                <tr>
-                  <td><strong><%= f.name %></strong><div class="tiny muted"><%= sizeText %></div></td>
-                  <td>
-                    <% if (f.waiting) { %><span class="badge badge-review">Needs review</span>
-                    <% } else if (f.status === 'imported') { %><span class="badge badge-ok"><%= f.rowCount %> responses</span>
-                    <% } else { %><span class="badge badge-warn">Not imported</span><% } %>
-                    <% if (type === 'pre') { %>
-                      <form method="POST" action="/files/expects-post/<%= f.id %>" style="margin-top:6px">
-                        <input type="hidden" name="returnTo" value="<%= basePath %>">
-                        <label class="check tiny" title="Untick if these students won't take a post-survey">
-                          <input type="checkbox" name="expectsPost" value="1" <%= f.expectsPost ? 'checked' : '' %> onchange="this.form.submit()"> Post-survey planned
-                        </label>
-                        <noscript><button class="link-btn tiny">Save</button></noscript>
-                      </form>
-                    <% } %>
-                  </td>
-                  <td><%= f.program || '—' %></td>
-                  <td><%= f.school || '—' %><% if (f.siteType) { %><div class="tiny muted"><%= f.siteType %></div><% } %></td>
-                  <td><%= f.cohort || '—' %></td>
-                  <td><%= f.year || '—' %></td>
-                  <td class="nowrap small"><%= f.uploadedAt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) %></td>
-                  <td>
-                    <div class="table-actions">
-                      <% if (f.waiting) { %>
-                        <a class="btn btn-accent btn-sm" href="/files/review/<%= f.id %>">Review</a>
-                      <% } else if (f.status !== 'imported') { %>
-                        <form method="POST" action="/files/import/<%= f.id %>"><button class="btn btn-accent btn-sm" type="submit">Import rows</button></form>
-                      <% } %>
-                      <a class="btn btn-ghost btn-sm" href="<%= fileUrl %>">Download</a>
-                      <button type="button" class="btn btn-ghost btn-sm" data-delete
-                              data-action="<%= fileUrl %>/delete" data-name="<%= f.name %>"
-                              data-meta="<%= [label, f.school, f.cohort, f.status === 'imported' ? f.rowCount + ' responses' : null].filter(Boolean).join(' · ') %>">Delete</button>
-                    </div>
-                  </td>
-                </tr>
-              <% }) %>
-            </tbody>
-          </table>
+  <%# ---- One list of every file, with one simple filter row ---- %>
+  <section class="card card-flush">
+    <div class="card-head">
+      <h2>Your files <span class="muted small">· <%= files.length %><%= files.length !== counts.all ? ' of ' + counts.all : '' %></span></h2>
+    </div>
+    <form class="file-filters" method="GET" action="/files" role="search">
+      <% if (filters.type) { %><input type="hidden" name="type" value="<%= filters.type %>"><% } %>
+      <label class="file-search">
+        <span class="sr-only">Search files</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input type="search" name="q" value="<%= filters.q %>" placeholder="Search by file, school, program or cohort">
+      </label>
+      <nav class="seg" aria-label="Survey type">
+        <a href="<%= linkWith({ type: '' }) %>" <%- !filters.type ? 'aria-current="page"' : '' %>>All <span><%= counts.all %></span></a>
+        <a href="<%= linkWith({ type: 'pre' }) %>" <%- filters.type === 'pre' ? 'aria-current="page"' : '' %>>Pre <span><%= counts.pre %></span></a>
+        <a href="<%= linkWith({ type: 'post' }) %>" <%- filters.type === 'post' ? 'aria-current="page"' : '' %>>Post <span><%= counts.post %></span></a>
+        <a href="<%= linkWith({ type: 'general' }) %>" <%- filters.type === 'general' ? 'aria-current="page"' : '' %>>General <span><%= counts.general %></span></a>
+      </nav>
+      <details class="more-filters" <%= moreFiltersOn ? 'open' : '' %>>
+        <summary class="btn btn-ghost btn-sm">More filters<%= moreFiltersOn ? ' •' : '' %></summary>
+        <div class="row" style="margin-top:10px">
+          <label class="field">Program
+            <select name="program" data-auto><option value="">All</option><% programs.forEach((p) => { %><option <%= filters.program === p ? 'selected' : '' %>><%= p %></option><% }) %></select>
+          </label>
+          <label class="field">Year
+            <select name="year" data-auto><option value="">All</option><% years.forEach((y) => { %><option <%= filters.year === y ? 'selected' : '' %>><%= y %></option><% }) %></select>
+          </label>
+          <label class="field">Status
+            <select name="status" data-auto>
+              <option value="">All</option>
+              <option value="review" <%= filters.status === 'review' ? 'selected' : '' %>>Needs review</option>
+              <option value="imported" <%= filters.status === 'imported' ? 'selected' : '' %>>Imported</option>
+              <option value="not-imported" <%= filters.status === 'not-imported' ? 'selected' : '' %>>Not imported</option>
+            </select>
+          </label>
+          <% if (filters.q || moreFiltersOn || filters.type) { %><a class="small" href="/files">Clear all</a><% } %>
         </div>
-      <% } %>
-    </section>
-  <% }) %>
+      </details>
+      <noscript><button class="btn btn-sm" type="submit">Search</button></noscript>
+    </form>
+
+    <% if (files.length === 0) { %>
+      <div class="empty">
+        <% if (counts.all === 0) { %><strong>No files yet</strong>Upload one above to get started.
+        <% } else { %><strong>No files match</strong><a href="/files">Clear the filters</a> to see all <%= counts.all %>.<% } %>
+      </div>
+    <% } else { %>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>File</th><th>Type</th><th>Status</th><th>Program</th><th>School / site</th><th>Cohort</th><th>Year</th><th>Uploaded</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            <% files.forEach((f) => {
+                 const fileUrl = '/files/' + f.type + '/' + encodeURIComponent(f.name);
+                 const sizeText = (f.size / 1024).toFixed(1) + ' KB'; %>
+              <tr>
+                <td><strong><%= f.name %></strong><div class="tiny muted"><%= sizeText %></div></td>
+                <td class="nowrap">
+                  <form method="POST" action="/files/<%= f.id %>/type" class="type-form">
+                    <input type="hidden" name="returnTo" value="<%= basePath %>">
+                    <label class="sr-only" for="type-<%= f.id %>">Survey type of <%= f.name %></label>
+                    <select id="type-<%= f.id %>" name="type" class="type-pill type-<%= f.type %>" data-type-select <%= f.typeSource === 'column' ? 'disabled' : '' %>>
+                      <% ['pre', 'post', 'general'].forEach((t) => { %><option value="<%= t %>" <%= f.type === t ? 'selected' : '' %>><%= typeLabel[t] %></option><% }) %>
+                    </select>
+                    <span class="tiny muted" title="<%= sourceTitle(f.typeSource) %>"><%= sourceText(f.typeSource) %></span>
+                    <noscript><button class="link-btn tiny">Save</button></noscript>
+                  </form>
+                </td>
+                <td>
+                  <% if (f.waiting) { %><span class="badge badge-review">Needs review</span>
+                  <% } else if (f.status === 'imported') { %><span class="badge badge-ok"><%= f.rowCount %> responses</span>
+                  <% } else { %><span class="badge badge-warn">Not imported</span><% } %>
+                  <% if (f.type === 'pre') { %>
+                    <form method="POST" action="/files/expects-post/<%= f.id %>" style="margin-top:6px">
+                      <input type="hidden" name="returnTo" value="<%= basePath %>">
+                      <label class="check tiny" title="Untick if these students won't take a post-survey">
+                        <input type="checkbox" name="expectsPost" value="1" <%= f.expectsPost ? 'checked' : '' %> onchange="this.form.submit()"> Post-survey planned
+                      </label>
+                      <noscript><button class="link-btn tiny">Save</button></noscript>
+                    </form>
+                  <% } %>
+                </td>
+                <td><%= f.program || '—' %></td>
+                <td><%= f.school || '—' %><% if (f.siteType) { %><div class="tiny muted"><%= f.siteType %></div><% } %></td>
+                <td><%= f.cohort || '—' %></td>
+                <td><%= f.year || '—' %></td>
+                <td class="nowrap small"><%= f.uploadedAt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) %></td>
+                <td>
+                  <div class="table-actions">
+                    <% if (f.waiting) { %>
+                      <a class="btn btn-accent btn-sm" href="/files/review/<%= f.id %>">Review</a>
+                    <% } else if (f.status !== 'imported') { %>
+                      <form method="POST" action="/files/import/<%= f.id %>"><button class="btn btn-accent btn-sm" type="submit">Import rows</button></form>
+                    <% } %>
+                    <a class="btn btn-ghost btn-sm" href="<%= fileUrl %>">Download</a>
+                    <button type="button" class="btn btn-ghost btn-sm" data-delete
+                            data-action="<%= fileUrl %>/delete" data-name="<%= f.name %>"
+                            data-meta="<%= [labels[f.type], f.school, f.cohort, f.status === 'imported' ? f.rowCount + ' responses' : null].filter(Boolean).join(' · ') %>">Delete</button>
+                  </div>
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+    <% } %>
+  </section>
 </div>
 
 <%# STORY #17: "Delete this file?" pop-up. The user must type DELETE (the server checks too). %>
@@ -158,6 +202,10 @@
 
 <script>
   (function () {
+    // Filters and type labels save as soon as they change
+    document.querySelectorAll('[data-auto], [data-type-select]').forEach(function (el) {
+      el.addEventListener('change', function () { el.form.submit(); });
+    });
     // Delete pop-up
     var dialog = document.getElementById('del'), delForm = document.getElementById('del-form');
     var input = document.getElementById('del-input'), submit = document.getElementById('del-submit');
