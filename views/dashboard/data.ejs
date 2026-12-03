@@ -1,28 +1,138 @@
-<%# VIEW - Survey data browser (Jude) %>
+<%# VIEW - Survey data browser (Jude): filters run in the database, DataTables handles search / sort / paging / export %>
 <%- include('../partials/header') %>
-<% const link = (p) => '/dashboard/data?' + new URLSearchParams({ type, search, school, page: p }).toString(); %>
+<%
+  const t = totals;
+  const moreKeys = ['siteType', 'state', 'location', 'year', 'grade', 'from', 'to', 'student'];
+  const moreOn = moreKeys.some((k) => filters[k]);
+  const active = Object.keys(filters).length;
+  const reportFilters = Object.fromEntries(Object.entries(filters).filter(([k]) => !['type', 'matched', 'student', 'state'].includes(k)));
+  const dropdown = (name, label, list, all, text) => ({ name, label, list: list || [], all, text: text || ((v) => v) });
+  const gradeText = (v) => (/^\d+$/.test(v) ? 'Grade ' + v : v);
+%>
 <div class="page">
   <div class="page-head">
-    <div><div class="eyebrow"><a href="/dashboard">Dashboard</a></div><h1>Survey responses</h1><p><%= total.toLocaleString('en-US') %> responses<%= school ? ' from ' + school : '' %>. Student names are never stored, only IDs.</p></div>
+    <div><div class="eyebrow"><a href="/dashboard">Dashboard</a></div><h1>Survey responses</h1><p><%= fmt.int(t.total) %> responses<%= filters.school ? ' from ' + filters.school : '' %><%= active ? ' match your filters' : '' %>. Student names are never stored, only IDs.</p></div>
+    <div class="page-actions"><a class="btn btn-ghost" href="/reports?<%= qs(reportFilters) %>">Report with these filters</a></div>
   </div>
-  <form method="GET" class="card form-grid">
-    <label class="field">Survey<select name="type"><option value="all">All surveys</option><option value="pre" <%= type === 'pre' ? 'selected' : '' %>>Pre-survey</option><option value="post" <%= type === 'post' ? 'selected' : '' %>>Post-survey</option><option value="general" <%= type === 'general' ? 'selected' : '' %>>General survey</option></select></label>
-    <label class="field span-2">Search<input type="search" name="search" value="<%= search %>" placeholder="Student ID, school, program or cohort"></label>
-    <% if (school) { %><input type="hidden" name="school" value="<%= school %>"><% } %>
-    <div class="row"><button class="btn" type="submit">Search</button><a class="btn btn-ghost" href="/dashboard/data">Clear</a></div>
+
+  <form method="GET" class="card stack" id="data-filters">
+    <div class="form-grid">
+      <label class="field">Survey
+        <select name="type" data-auto><option value="">All surveys</option>
+          <% [['pre', 'Pre-survey'], ['post', 'Post-survey'], ['general', 'General survey']].forEach(([v, l]) => { %><option value="<%= v %>" <%= filters.type === v ? 'selected' : '' %>><%= l %></option><% }) %>
+        </select>
+      </label>
+      <% [dropdown('school', 'School / site', options.school, 'All schools'), dropdown('program', 'Program', options.program, 'All programs'), dropdown('cohort', 'Cohort', options.cohort, 'All cohorts')].forEach((d) => { %>
+        <label class="field"><%= d.label %>
+          <select name="<%= d.name %>" data-auto><option value=""><%= d.all %></option>
+            <% d.list.forEach((v) => { %><option value="<%= v %>" <%= filters[d.name] === v ? 'selected' : '' %>><%= d.text(v) %></option><% }) %>
+            <% if (filters[d.name] && !d.list.includes(filters[d.name])) { %><option value="<%= filters[d.name] %>" selected><%= filters[d.name] %></option><% } %>
+          </select>
+        </label>
+      <% }) %>
+      <label class="field">Pre/post match
+        <select name="matched" data-auto>
+          <option value="">Everyone</option>
+          <option value="yes" <%= filters.matched === 'yes' ? 'selected' : '' %>>Took both surveys</option>
+          <option value="no" <%= filters.matched === 'no' ? 'selected' : '' %>>Missing their other survey</option>
+        </select>
+      </label>
+    </div>
+    <details class="more-filters" <%= moreOn ? 'open' : '' %>>
+      <summary class="btn btn-ghost btn-sm">More filters<%= moreOn ? ' •' : '' %></summary>
+      <div class="form-grid" style="margin-top:12px">
+        <% [dropdown('siteType', 'Site type', options.siteType, 'All site types'), dropdown('state', 'State', options.state, 'All states'), dropdown('location', 'City / region', options.location, 'All locations'),
+            dropdown('year', 'Academic year', options.year, 'All years'), dropdown('grade', 'Grade level', options.grade, 'All grades', gradeText)].forEach((d) => { %>
+          <label class="field"><%= d.label %>
+            <select name="<%= d.name %>" data-auto><option value=""><%= d.all %></option>
+              <% d.list.forEach((v) => { %><option value="<%= v %>" <%= filters[d.name] === v ? 'selected' : '' %>><%= d.text(v) %></option><% }) %>
+            </select>
+          </label>
+        <% }) %>
+        <label class="field">Surveys from<input type="date" name="from" value="<%= filters.from || '' %>" data-auto></label>
+        <label class="field">Surveys to<input type="date" name="to" value="<%= filters.to || '' %>" data-auto></label>
+        <label class="field">Student ID<input type="search" name="student" value="<%= filters.student || '' %>" placeholder="e.g. P001"></label>
+      </div>
+    </details>
+    <div class="row"><button class="btn btn-sm" type="submit">Apply filters</button><% if (active) { %><a class="btn btn-ghost btn-sm" href="/dashboard/data">Clear all</a><% } %></div>
   </form>
+
+  <% if (t.total) { %>
+    <div class="kpis">
+      <div class="kpi"><div class="kpi-label">Responses</div><div class="kpi-value"><%= fmt.int(t.total) %></div><div class="kpi-note"><%= fmt.int(t.pre) %> pre · <%= fmt.int(t.post) %> post<%= t.general ? ' · ' + fmt.int(t.general) + ' general' : '' %></div></div>
+      <div class="kpi"><div class="kpi-label">Students</div><div class="kpi-value"><%= fmt.int(t.students) %></div><div class="kpi-note">unique student IDs</div></div>
+      <div class="kpi"><div class="kpi-label">Took both surveys</div><div class="kpi-value"><%= fmt.int(t.matched) %></div><div class="kpi-note"><%= t.pre ? fmt.pct(t.matched / t.pre * 100) + ' of pre-surveys have a post' : 'no pre-surveys here' %></div></div>
+    </div>
+  <% } %>
+
+  <% if (t.total > maxRows) { %>
+    <div class="alert alert-info">Showing the newest <strong><%= fmt.int(maxRows) %></strong> of <%= fmt.int(t.total) %> responses. Narrow the filters to see the rest. The numbers above count all <%= fmt.int(t.total) %>.</div>
+  <% } %>
+
   <section class="card card-flush">
-    <% if (!rows.length) { %><div class="empty"><strong>No responses found</strong>Try a different search.</div><% } else { %>
-      <div class="table-wrap"><table class="table">
-        <thead><tr><th>Survey</th><th>Student ID</th><th>School</th><th>Program</th><th>Grade</th><th>Cohort</th><th>Date</th><th>File</th></tr></thead>
-        <tbody><% rows.forEach((r) => { %>
-          <tr><td><span class="badge badge-<%= r.survey_type %>"><%= { pre: 'Pre', post: 'Post', general: 'General' }[r.survey_type] %></span></td><td><%= r.participant_id || '—' %></td><td><%= r.school || '—' %></td><td><%= r.program || '—' %></td>
-            <td><%= r.grade_level || '—' %></td><td><%= r.cohort || '—' %></td><td class="nowrap"><%= r.survey_date ? new Date(r.survey_date).toISOString().slice(0, 10) : '—' %></td><td class="small muted"><%= r.file_name %></td></tr>
-        <% }) %></tbody>
-      </table></div>
-      <div class="sticky-bar" style="position:static"><span class="small muted">Page <%= page %> of <%= pages %></span>
-        <div class="row"><% if (page > 1) { %><a class="btn btn-ghost btn-sm" href="<%= link(page - 1) %>">← Previous</a><% } %><% if (page < pages) { %><a class="btn btn-ghost btn-sm" href="<%= link(page + 1) %>">Next →</a><% } %></div></div>
+    <% if (!t.total) { %>
+      <div class="empty"><strong>No responses found</strong><% if (active) { %><a href="/dashboard/data">Clear the filters</a><% } else { %>Import survey files to see responses here.<% } %></div>
+    <% } else { %>
+      <table class="table" id="responses-table" style="width:100%"></table>
     <% } %>
   </section>
+  <% if (questions.length) { %><p class="small muted">Tip: use <strong>Columns</strong> to show answers to each question (<%= questions.map((q) => q.label).join(', ') %>), then sort or search by them.</p><% } %>
 </div>
+<%- include('../partials/datatables') %>
+<script>
+  // Dropdowns reload the page as soon as one changes (Student ID waits for Enter / Apply)
+  document.querySelectorAll('#data-filters [data-auto]').forEach(function (el) {
+    el.addEventListener('change', function () { el.form.submit(); });
+  });
+
+  (function () {
+    if (!document.getElementById('responses-table')) return;
+    var ROWS = <%- rowsJson %>;
+    var QUESTIONS = <%- questionsJson %>;
+    var text = DataTable.render.text(); // escapes HTML in uploaded values
+    var TYPE = { pre: 'Pre', post: 'Post', general: 'General' };
+    var dash = '—';
+
+    var columns = [
+      { title: 'Survey', data: 'type', render: function (v, type) {
+          if (type !== 'display') return TYPE[v] || v;
+          return '<span class="badge badge-' + v + '">' + (TYPE[v] || v) + '</span>';
+        } },
+      { title: 'Student ID', data: 'id', render: text, defaultContent: dash },
+      { title: 'School', data: 'school', render: text, defaultContent: dash },
+      { title: 'Site type', data: 'siteType', render: text, defaultContent: dash, visible: false },
+      { title: 'Location', data: 'location', render: text, defaultContent: dash, visible: false },
+      { title: 'Program', data: 'program', render: text, defaultContent: dash },
+      { title: 'Grade', data: 'grade', render: text, defaultContent: dash },
+      { title: 'Cohort', data: 'cohort', render: text, defaultContent: dash },
+      { title: 'Year', data: 'year', render: text, defaultContent: dash, visible: false },
+      { title: 'Date', data: 'date', defaultContent: dash, className: 'nowrap' },
+      { title: 'Both surveys', data: 'matched', render: function (v, type) {
+          if (v === null || v === undefined) return type === 'display' ? '<span class="muted">n/a</span>' : '';
+          if (type !== 'display') return v ? 'Yes' : 'No';
+          return v ? '<span class="badge badge-ok">Yes</span>' : '<span class="badge badge-warn">Missing</span>';
+        } },
+      { title: 'File', data: 'file', render: text, defaultContent: dash, className: 'small muted', visible: false }
+    ];
+    // One hidden column per question; turn them on with "Columns"
+    QUESTIONS.forEach(function (q) {
+      columns.push({
+        title: q.label + (q.kind === 'scale' ? ' (1–' + (q.max_value || 5) + ')' : q.kind === 'score' && q.max_value ? ' (/' + q.max_value + ')' : ''),
+        data: function (row) { var v = row.a[q.key]; return v === undefined || v === null ? null : v; },
+        render: text,
+        defaultContent: dash,
+        className: typeof q.max_value === 'number' || q.kind === 'scale' || q.kind === 'score' || q.kind === 'number' ? 'num' : '',
+        type: q.kind === 'yesno' ? 'string' : 'num',
+        visible: false
+      });
+    });
+
+    ptatTable('#responses-table', {
+      data: ROWS,
+      columns: columns,
+      deferRender: true, // only builds the rows on the current page: fast with thousands
+      order: [[9, 'desc']] // newest survey date first
+    });
+  })();
+</script>
 <%- include('../partials/footer') %>

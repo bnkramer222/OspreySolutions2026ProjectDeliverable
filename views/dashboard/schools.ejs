@@ -1,29 +1,90 @@
-<%# VIEW - Schools (Jude) %>
+<%# VIEW - Schools (Jude): every site side by side, with filters and a DataTables table %>
 <%- include('../partials/header') %>
+<%
+  const active = Object.keys(filters).length;
+  const select = (name, label, list, all) => ({ name, label, list: list || [], all });
+  const dropdowns = [
+    select('state', 'State', options.state, 'All states'),
+    select('siteType', 'Site type', options.siteType, 'All site types'),
+    select('program', 'Program', options.program, 'All programs'),
+    select('cohort', 'Cohort', options.cohort, 'All cohorts'),
+    select('year', 'Academic year', options.year, 'All years'),
+    select('grade', 'Grade level', options.grade, 'All grades'),
+  ];
+  const totals = schools.reduce((t, s) => ({ students: t.students + s.students, expected: t.expected + s.expected, followed: t.followed + s.followed }), { students: 0, expected: 0, followed: 0 });
+%>
 <div class="page">
   <div class="page-head">
-    <div><div class="eyebrow"><a href="/dashboard">Dashboard</a></div><h1>Schools & sites</h1><p>Every school, university, seminar or organization with imported survey data.</p></div>
-    <% if (states.length) { %>
-      <form method="GET" class="row">
-        <label class="field">State
-          <select name="state" onchange="this.form.submit()"><option value="">All states</option>
-            <% states.forEach((s) => { %><option <%= s === selectedState ? 'selected' : '' %>><%= s %></option><% }) %></select>
-        </label>
-        <noscript><button class="btn btn-sm">Filter</button></noscript>
-      </form>
-    <% } %>
+    <div><div class="eyebrow"><a href="/dashboard">Dashboard</a></div><h1>Schools & sites</h1><p>Compare every school, university, seminar or organization with imported survey data.</p></div>
+    <div class="page-actions"><a class="btn btn-ghost" href="/reports?<%= qs(filters) %>">Report with these filters</a></div>
   </div>
+
+  <form method="GET" class="card form-grid" id="school-filters">
+    <% dropdowns.filter((d) => d.list.length).forEach((d) => { %>
+      <label class="field"><%= d.label %>
+        <select name="<%= d.name %>" data-auto><option value=""><%= d.all %></option>
+          <% d.list.forEach((v) => { %><option value="<%= v %>" <%= filters[d.name] === v ? 'selected' : '' %>><%= d.name === 'grade' && /^\d+$/.test(v) ? 'Grade ' + v : v %></option><% }) %>
+        </select>
+      </label>
+    <% }) %>
+    <label class="field">Surveys from<input type="date" name="from" value="<%= filters.from || '' %>" data-auto></label>
+    <label class="field">Surveys to<input type="date" name="to" value="<%= filters.to || '' %>" data-auto></label>
+    <div class="row"><noscript><button class="btn" type="submit">Filter</button></noscript><% if (active) { %><a class="btn btn-ghost" href="/dashboard/schools">Clear filters</a><% } %></div>
+  </form>
+
+  <% if (schools.length) { %>
+    <div class="kpis">
+      <div class="kpi"><div class="kpi-label">Sites shown</div><div class="kpi-value"><%= fmt.int(schools.length) %></div><div class="kpi-note"><%= active ? 'matching your filters' : 'all sites' %></div></div>
+      <div class="kpi"><div class="kpi-label">Students</div><div class="kpi-value"><%= fmt.int(totals.students) %></div><div class="kpi-note">unique IDs across these sites</div></div>
+      <div class="kpi"><div class="kpi-label">Post-survey follow-up</div><div class="kpi-value"><%= totals.expected ? fmt.pct(totals.followed / totals.expected * 100) : '—' %></div><div class="kpi-note"><%= fmt.int(totals.followed) %> of <%= fmt.int(totals.expected) %> pre-survey students</div></div>
+    </div>
+  <% } %>
+
   <section class="card card-flush">
-    <% if (!schools.length) { %><div class="empty"><strong>No schools yet</strong>Import survey files to see schools here.</div><% } else { %>
-      <div class="table-wrap"><table class="table">
-        <thead><tr><th>School / site</th><th>Type</th><th>Location</th><th>Programs</th><th class="num">Pre-surveys</th><th class="num">Post-surveys</th><th class="num">General</th><th></th></tr></thead>
-        <tbody><% schools.forEach((s) => { %>
-          <tr><td><strong><%= s.school %></strong></td><td class="small"><%= s.site_type || '—' %></td><td><%= s.location || '—' %></td><td class="small"><%= (s.programs || []).join(', ') || '—' %></td>
-            <td class="num"><%= s.pre_count %></td><td class="num"><%= s.post_count %></td><td class="num"><%= s.general_count %></td>
-            <td><div class="table-actions"><a class="btn btn-ghost btn-sm" href="/reports?template=sponsor&school=<%= encodeURIComponent(s.school) %>">Report</a><a class="btn btn-ghost btn-sm" href="/dashboard/data?school=<%= encodeURIComponent(s.school) %>">Responses</a></div></td></tr>
+    <% if (!schools.length) { %>
+      <div class="empty"><% if (active) { %><strong>No sites match these filters</strong><a href="/dashboard/schools">Clear the filters</a><% } else { %><strong>No schools yet</strong>Import survey files to see schools here.<% } %></div>
+    <% } else { %>
+      <table class="table" id="schools-table" style="width:100%">
+        <thead><tr>
+          <th>School / site</th><th>Type</th><th>Location</th><th>Programs</th><th>Cohorts</th>
+          <th class="num">Students</th><th class="num">Pre</th><th class="num">Post</th><th class="num">General</th>
+          <th>First survey</th><th>Last survey</th><th class="no-export">Open</th>
+        </tr></thead>
+        <tbody><% schools.forEach((s) => {
+          const link = qs({ ...filters, school: s.school }); %>
+          <tr>
+            <td><strong><%= s.school %></strong></td>
+            <td class="small"><%= s.site_type || '—' %></td>
+            <td><%= s.location || '—' %></td>
+            <td class="small"><%= (s.programs || []).join(', ') || '—' %></td>
+            <td class="small"><%= (s.cohorts || []).join(', ') || '—' %></td>
+            <td class="num"><%= fmt.int(s.students) %></td>
+            <td class="num"><%= fmt.int(s.pre_count) %></td>
+            <td class="num"><%= fmt.int(s.post_count) %></td>
+            <td class="num"><%= fmt.int(s.general_count) %></td>
+            <td class="nowrap small"><%= s.first_date || '—' %></td>
+            <td class="nowrap small"><%= s.last_date || '—' %></td>
+            <td class="small nowrap"><a href="/reports?template=sponsor&<%= link %>">Report →</a><br><a href="/dashboard/data?<%= link %>">Responses →</a></td>
+          </tr>
         <% }) %></tbody>
-      </table></div>
+      </table>
     <% } %>
   </section>
 </div>
+<%- include('../partials/datatables') %>
+<script>
+  // Filters reload the page as soon as one changes
+  document.querySelectorAll('#school-filters [data-auto]').forEach(function (el) {
+    el.addEventListener('change', function () { el.form.submit(); });
+  });
+  if (document.getElementById('schools-table')) {
+    ptatTable('#schools-table', {
+      order: [[5, 'desc']], // most students first
+      columnDefs: [
+        { targets: [4, 8, 9, 10], visible: false }, // Cohorts, General, First & last survey: turn on with "Columns"
+        { targets: -1, orderable: false, searchable: false, className: 'no-export' }
+      ]
+    });
+  }
+</script>
 <%- include('../partials/footer') %>
