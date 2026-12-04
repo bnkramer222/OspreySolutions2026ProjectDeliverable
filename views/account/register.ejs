@@ -10,9 +10,56 @@
       <label class="field">Last name<input type="text" name="lastName" value="<%= lastName %>" autocomplete="family-name" required></label>
     </div>
     <label class="field">Email<input type="email" name="email" value="<%= email %>" autocomplete="email" required></label>
-    <label class="field">Password<input type="password" name="password" minlength="8" autocomplete="new-password" required><span class="hint">At least 8 characters</span></label>
+    <label class="field">
+  Password
+  <input type="password" id="password" name="password"
+         minlength="8" autocomplete="new-password"
+         oninput="checkStrength()" required>
+
+  <span class="hint">At least 8 characters</span>
+<span id="strength" aria-live="polite"
+      style="font-size: 13px; font-weight: 600;">
+</span>
+</label>
+
+<label style="display: flex; align-items: center; gap: 8px; font-size: 14px;">
+  <input type="checkbox"
+         onchange="togglePassword()"
+         style="width: auto; margin: 0;">
+  Show password
+</label>
     <button class="btn" type="submit">Create account</button>
     <p class="auth-switch">Already have an account? <a href="/account/login">Sign in</a></p>
   </form>
 </div>
+
+<script>
+  function togglePassword() {
+    const password = document.getElementById("password");
+
+    password.type = password.type === "password"
+      ? "text" : "password";
+  }
+
+  function checkStrength() {
+    const password = document.getElementById("password").value;
+    const strength = document.getElementById("strength");
+
+    if (password.length === 0) {
+      strength.textContent = "";
+    } else if (password.length < 8) {
+      strength.textContent = "Weak password";
+      strength.style.color = "red";
+    } else if (password.length >= 12 &&
+               /[A-Z]/.test(password) &&
+               /[0-9]/.test(password) &&
+               /[^a-zA-Z0-9]/.test(password)) {
+      strength.textContent = "Strong password";
+      strength.style.color = "green";
+    } else {
+      strength.textContent = "Medium password";
+      strength.style.color = "orange";
+    }
+  }
+</script>
 <%- include('../partials/footer') %>
