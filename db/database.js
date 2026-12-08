@@ -210,7 +210,10 @@ const SCHEMA = `
 // Runs the schema once per server start. Every query below waits for it.
 // A transaction lock stops two Vercel copies from creating the same tables
 // at once, and is released automatically at COMMIT (safe with Neon's pooler).
-const ready = (async () => {
+// If setup fails (for example a network blip while Neon is waking up), it is
+// tried again on the next query instead of breaking every page until the
+// server restarts.
+async function setup() {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -223,14 +226,26 @@ const ready = (async () => {
   } finally {
     client.release();
   }
-})();
-ready.catch((err) => console.error("Database setup failed:", err));
+}
+
+let setupPromise = null;
+function ready() {
+  if (!setupPromise) {
+    setupPromise = setup().catch((err) => {
+      console.error("Database setup failed (will retry on next request):", err);
+      setupPromise = null;
+      throw err;
+    });
+  }
+  return setupPromise;
+}
+ready().catch(() => {}); // start setup right away when the server boots
 
 // ---- Helpers ----
 
 // Any SQL. Returns the full result ({ rows, rowCount }).
 async function query(sql, params = []) {
-  await ready;
+  await ready();
   return pool.query(sql, params);
 }
 
@@ -253,7 +268,7 @@ async function run(sql, params = []) {
 // Runs several queries as ONE unit: if any fails, none of them count.
 //   await db.transaction(async (tx) => { await tx.query(...); await tx.query(...); });
 async function transaction(work) {
-  await ready;
+  await ready();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");

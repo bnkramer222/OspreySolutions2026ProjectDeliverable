@@ -99,8 +99,12 @@ exports.index = async (req, res, next) => {
       reports.filterOptions(),
     ]);
     await fillSummary(report, request, filterText(request.filters), req.query.ai === "1");
-    const exportQuery = new URLSearchParams(req.query).toString();
-    const params = new URLSearchParams(req.query);
+    // Read the raw query string: new URLSearchParams(req.query) would squash
+    // repeated values like modules=a&modules=b into "a,b" and lose sections.
+    const rawQuery = req.originalUrl.split("?")[1] || "";
+    const exportQuery = new URLSearchParams(rawQuery).toString();
+    const params = new URLSearchParams(rawQuery);
+    params.delete("ai");
     params.set("ai", "1");
     res.render("reports/index", {
       title: "Reports",
